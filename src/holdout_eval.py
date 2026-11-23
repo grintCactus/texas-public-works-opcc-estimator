@@ -456,7 +456,7 @@ def schedule_of(d, pk=None, lsz=None):
 
 def price_forward(pks, lets, avail, tab, kinds, tok_inv, findex, fdisc, cov, audit=None,
                   lsz=None, size_cells=None, pools=None, targets=None, muni_kinds=None,
-                  market_level=None):
+                  market_level=None, tok_inv_all=None):
     """estimate() on ForwardTables at each letting's own date, calibrate_forward's
     loop line for line.  Returns {key: record} for the lettings that pass.
     lsz / size_cells: F1's line sizes and size cells; pools: V2's comparables
@@ -483,6 +483,8 @@ def price_forward(pks, lets, avail, tab, kinds, tok_inv, findex, fdisc, cov, aud
                                           pooled, muni, size_cells, pools,
                                           muni_kinds=muni_kinds)
             ft.market_level = market_level          # P_L (None unless it is on)
+            ft.tok_kind = kinds["tok"]               # rounds 22-24: _close_first
+            ft.tok_inv_all = tok_inv_all
         tgt = (targets or {}).get(pk) or {"key": pk}
         r = e.estimate(ft, items, n, mk, yr or None, target=tgt)
         if r.get("not_covered"):
@@ -653,7 +655,7 @@ def evaluate(panel, tab, base_index, excluded, test_keys, meta, audit=None):
     cov = {}
     recs = price_forward(train_ids + test_ids, lets, avail, tab, kinds, cells["tok_inv"],
                          findex, fdisc, cov, audit, lsz, cells["size"], pools, targets,
-                         muni_kinds, market_level)
+                         muni_kinds, market_level, tok_inv_all=cells.get("tok_inv_all"))
     for pk in train_ids:
         out["cov_train"][cov[pk]] += 1
     train_recs = sorted((recs[pk] for pk in train_ids if pk in recs),

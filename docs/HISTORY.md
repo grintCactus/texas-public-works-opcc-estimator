@@ -1,6 +1,6 @@
 # Project history: Texas public-works OPCC estimator
 
-Covers 2026-11-17 to 2026-11-22. Written after round 20 was installed and algorithm work stopped; round 21 (2026-11-22, on the owner's request) is at the end of section 5.
+Covers 2026-11-17 to 2026-11-22. Written after round 20 was installed and algorithm work stopped; rounds 21–27 (2026-11-22, on the owner's request; rounds 22–27 in this working copy only) are at the end of section 5.
 
 ## 1. How to read this file
 
@@ -99,6 +99,7 @@ The first two days ran on a Windows PC. On 2026-11-19 at 13:27 the PC crashed fo
 ### 2026-11-22 (day 6, Mac)
 
 - About 17:45 the owner asked for accuracy to be measured without the lump-sum and the not-covered lines, and for prices to be taken the way estimators do: the newest price of the same item first. 17:53–18:20 round 21: the new measure, fourteen recency variants in three registrations, none adopted. The measure was added to the estimator (off for production's own output) with `src/unit_line_accuracy.py`.
+- About 18:28 the owner made the unit prices the goal, asked for every change to stay local, and left for the night. 18:33 the round-21 commit was taken back off GitHub on request. 18:31–19:48 rounds 22–27 (rule v3); rounds 22–24 installed in this working copy at 19:20–19:48.
 
 ## 3. Scoreboard over time
 
@@ -134,6 +135,8 @@ Each row is production's own rule on the data of that moment. Letting counts dif
 | 11-21 16:00 | Round 18 live | 234 | 13.68% | 45.25% | 19.67% |
 | 11-21 18:52 | Round 20 arm G live (parser .34b) | 235 | 13.62% | 44.80% | 19.52% |
 | 11-22 18:20 | Same build on the unit-line measure (round 21) | 227 | 13.66% | 45.04% | 21.01% |
+| 11-22 19:28 | Rounds 22–24 installed (local), unit-line measure | 227 | 12.33% | 45.90% | 19.77% |
+| 11-22 19:28 | Rounds 22–24 installed (local), covered scope | 235 | 14.04% | 47.07% | 20.57% |
 
 Notes:
 
@@ -163,6 +166,8 @@ Notes:
 | 11-21 16:00 | Round 18 live | 807 | 15.61% | 31.50% | 16.16% |
 | 11-21 18:52 | Round 20 arm G live (parser .34b) | 807 | 15.49% | 31.46% | 16.10% |
 | 11-22 18:20 | Same build on the unit-line measure (round 21) | 801 | 16.10% | 31.67% | 15.94% |
+| 11-22 19:28 | Rounds 22–24 installed (local), unit-line measure | 801 | 13.61% | 30.93% | 14.59% |
+| 11-22 19:28 | Rounds 22–24 installed (local), covered scope | 807 | 13.51% | 29.75% | 14.99% |
 
 The TxDOT rows are the production baseline rows of the round reports on each data build. Each baseline was checked to reproduce production letting by letting.
 
@@ -284,7 +289,7 @@ The TxDOT rows are the production baseline rows of the round reports on each dat
 - The first 12 engineer estimates used to set the goal were too small a sample. After one letting was corrected against its source, they show median error 13.3%, 3 of 12 under, 5 of 12 in band (42%, not half).
 - The first TxDOT engineer comparison summed estimate lines from the panel. For about a tenth of the lettings that sum was only about half of the official total, so the first conclusion was wrong. It was redone with official totals.
 
-## 5. Pricing rounds 1–21, in order
+## 5. Pricing rounds 1–27, in order
 
 ### 5.0 How every round was run
 
@@ -714,6 +719,21 @@ The owner changed what can go live: not only a more accurate total, but also, wi
 - **Lesson.** "The newest price of the same item" needs depth: it pays where the same item is bid many times a year (TxDOT) and costs where a city item is bid once or twice. City history first (MC) improves city unit prices but not the totals.
 - **Local report.** `reports/p50_fix_round21.md`; work in `handoff/scratchpad/p50fix/round21/`.
 
+### Rounds 22–27: unit prices first (2026-11-22, evening and night)
+
+- **When and why.** 2026-11-22 from 18:31, the owner unattended overnight. The owner (between 18:27 and 18:31): lump-sum and not-covered prices are for the preparer to fill in; keep P50 and P80, but make every unit price as accurate as possible. Also: keep every change local (the round-21 commit was taken back off GitHub at 18:33).
+- **Rule.** Adoption rule v3 (METHOD 4.8): the mean capped line error E1 on the unit-priced lines decides; guards on the P80 under rate and the P50 error. Each round was registered before its arms ran; a mechanism check (the new code with the previous choice's switches reproduced it record for record and line for line) preceded every round. Stacked rounds used the previous choice as the line baseline and the production of 2026-11-21 as the guard baseline.
+- **Round 22.** The switches already in the code, scored on the new rule; the round-21 arms re-judged post hoc. Passed: X0J8 (the same item first at Jaccard 0.8, cells of two or more lettings; city E1 −0.0084, TxDOT −0.0078), C11 and MC (round 10/11's city cells; post hoc), L13. At 0.7 and 0.6 TxDOT got worse. Chosen: X0J8.
+- **Round 23.** A cell seen in one earlier letting counts (XS8: city −0.0121, TxDOT −0.0091); other quantity bands with a quantity adjustment (XB8); both (XSB8: city −0.0194); and with the city cells (XSB8MC: city −0.0232, TxDOT −0.0156). Chosen: XSB8MC.
+- **Round 24.** A closely similar item (Jaccard 0.6) before the family cells: FB6 (city −0.0057, TxDOT −0.0007, both significant); 0.5 cost dollars (+4.6%), 0.7 did nothing. Chosen: FB6.
+- **Round 25.** Pipe material and method as hard constraints (no effect: the 0.8 match already separates them); the city's own lettings first (significantly worse: one owner's last price is noisier than the pooled history). Nothing chosen.
+- **Round 26.** Pooling the loose matches' per-letting prices (city median line error and dollars better, E1 flat, TxDOT slightly worse) and quantity scaling inside the band (worse). Nothing chosen.
+- **Installed** (this working copy, 19:20–19:48): `CLOSE_FIRST`, `FALLBACK_CLOSE`, `MUNI_CELLS` on; production_b() clears all three. The installed code reproduces FB6 on 2,213 lettings and 110,281 line prices; self-tests (groups 24–26 updated for MC on; group 38 new) and 233 UI tests pass; the calibration was rewritten (municipal centring 1.0436 → 1.0061; the B80 divisor unchanged). The web app shows such a line as "Priced from the same item in earlier projects" and lists the lettings behind it.
+- **Round 27.** Found while installing: "Rock Riprap 18 inch" was priced from a 64-letting band cell and is now priced from 2 lettings of a similar item. Keeping well-supported band cells (3, 5 or 10 lettings) lowered the dollar error (city −3%, TxDOT −4%) but raised E1 significantly in both markets: the band cells carry more gross misses. Nothing chosen; the page flags such a line as thin evidence.
+- **Result against the production of 2026-11-21 (unit-priced lines, forward).** Mean capped line error 0.5285 → 0.4912 (cities), 0.4225 → 0.3984 (TxDOT); city P50 error 21.01% → 19.77%, P80 under 31 → 28 of 227; TxDOT P50 error 15.94% → 14.59%, under 129 → 109 of 801. Cost: city overshoot 45.04% → 45.90%, the city overshoot at a matched 80% not-under 33% → 41%; on the app's covered scope the city P50 error 19.52% → 20.57% and the overshoot 44.80% → 47.07% (TxDOT better on every figure).
+- **Lesson.** Pool the same item's history, each price escalated on its own; do not narrow it to the newest or the own-city price. Strict identity (0.8) is what makes thin evidence safe enough.
+- **Local reports.** `reports/overnight_2026-11-22.md`; work in `handoff/scratchpad/p50fix/round22` to `round27`.
+
 ## 6. Parser rounds (versions .18 to .34b)
 
 The parser turns PDFs, scans and spreadsheets into one row per bidder × line item. Every change raises `PARSER_VERSION`. The version is part of the parse-cache key, so a new version re-parses everything. Parser rounds alternated with pricing rounds: each install was followed by a full rebuild and a re-score, and the next pricing round ran on the new data.
@@ -791,7 +811,7 @@ Harvest manners: about 40 requests per site at most, at least 1–1.2 seconds ap
 
 How a price is computed:
 
-1. **Each line** gets a reference price, looked up by tier: token match, then band cell (family + unit + size band + quantity band), then family cell. The unit is always a hard key. The price is escalated to the bid year with the market's own paired, chained price index. Identity rules apply: F1 size extrapolation, F2 removal identity, AB abandonment identity. Not-covered lines are not priced.
+1. **Each line** gets a reference price: first the same item's earlier bids (word match 0.8, each escalated from its own year; rounds 22–24, this working copy), then by tier: token match, then a closely similar item (0.6), then band cell (family + unit + size band + quantity band), then family cell. The unit is always a hard key. The price is escalated to the bid year with the market's own paired, chained price index. Identity rules apply: F1 size extrapolation, F2 removal identity, AB abandonment identity. Not-covered lines are not priced.
 2. **The lines are summed.** This is the estimate of the median bidder's total.
 3. **× competition discount f(N).** Municipal uses the combined table × a municipal factor (0.9752). A bidder count above the top bin uses the top bin.
 4. **Comparables blend (V2).** Geometric mean with a price built from the 5 most similar earlier jobs. TxDOT also uses T1.
@@ -826,6 +846,7 @@ Constants after the round 20 install: municipal centring factor 1.043585, P80 di
 | Round 13: municipal price level for TxDOT-dominated cells | Off | Same 40 lettings | Same condition. Report jobs of $2M and more separately | `round13_l` |
 | Round 18: clamp + abandonment identity + B80 | On | Same 40 lettings | Switch off in both markets if the under rate is above 20%, or the overshoot is more than 1.0 point above production with round 18's switches off | Round 18 switches |
 | Round 20 arm G: parser .34b | On | Same 40 lettings | Revert the parser file to .33 and rebuild if the under rate is above 20%, or the overshoot is more than 1.0 point above the .33 run | Parser file |
+| Rounds 22–24: the same item first, city cells, a closely similar item (this working copy) | On | Same 40 lettings (and 100 TxDOT) | Switch off if the P80 under rate is above 20%, or the mean capped line error on those lettings is not below production with the three switches off | `pricing_rule(close_first=False, fallback_close=False, muni_cells=False)` |
 | Guard target 16% | On | 30 scorable municipal lettings bid from 2027-01-01 | Above 20% under: lower the target by 2 points. At most 18% under, and in band more than 3 points below the 20%-target rule: consider 18%, after a new registration | `GUARD_TARGET` |
 | Narrow year carry | On | Lettings bid from 2027-01-01: 30 municipal, 100 TxDOT | Keep it if the municipal under rate is at most 20% and the in-band share is not more than 2 points below the full carry; otherwise switch to the full carry | Not recorded |
 
@@ -837,6 +858,10 @@ Constants after the round 20 install: municipal centring factor 1.043585, P80 di
 
 | Idea | Result | Why it failed |
 |---|---|---|
+| The city's own earlier lettings first (round 25: OW1, OW2) | City line error significantly worse | One owner's last price is noisier than the pooled history |
+| Pipe material and method as hard constraints (round 25: PI) | No effect | The 0.8 word match already separates them |
+| Pooling the loose word matches (round 26: TP); quantity scaling inside a band (QS) | E1 flat (TP) or worse (QS) | The loose matches mix items; the band already holds the quantity |
+| Keeping well-supported family cells over thin close matches (round 27: FD3, FD5, FD10) | Fewer dollars off, E1 significantly worse | The family cells carry more gross misses |
 | Newest same-item price first (round 21: R1–R3, X1, X2, XE1, MCR1, MCR2) | TxDOT P50 error −0.9 to −1.5 points; city under count +1 to +6 | City history is too thin: 45% of city lines have a close match within 12 months. On TxDOT the open top quantity band moved away in dollars |
 | Comparables weighted to recent jobs (round 21: age half-life 1 or 1.5 years) | City under count +1 and +5 | The most similar job matters more than the newest |
 | City history first (MC, round 21) | City unit prices 2.0% better in dollars | Two more city unders |
@@ -961,6 +986,8 @@ These are the judgments the project's records attribute to the owner, with when 
 | No image recognition on drawings; text only | 11-19 12:40 | Limits the information the model may use |
 | Asked whether extreme lettings disturb training | 11-20 03:4x | Led to the tail audit |
 | Stop algorithm work when round 20 finishes | 11-21 18:23 | Round 20 is the last round before the stop |
+| Make every unit price as accurate as possible; lump sums and not-covered items are the preparer's | 11-22 about 18:28 | Adoption rule v3; rounds 22–27 |
+| Keep every change local; take the round-21 commit back off GitHub | 11-22 18:28–18:33 | GitHub main stays at 929cef7; rounds 21–27 live in this working copy only |
 | Measure accuracy without the lump-sum and the not-covered lines | 11-22 about 17:45 | The unit-line measure (round 21), the headline measure since |
 | Price from the newest price of the same item; older jobs only when nothing recent exists, with a factor | 11-22 about 17:45 | Round 21's recency arms (helped TxDOT, not cities; not adopted) |
 

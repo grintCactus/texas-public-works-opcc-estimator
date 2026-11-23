@@ -2,7 +2,7 @@
 
 This file describes the method of the Texas public-works OPCC estimator: how a price is computed, why each step was chosen, how accuracy is measured, and the mathematics behind it. It is written for an engineer who takes the project over and must be able to change the code safely.
 
-- **State described.** Production as of 2026-11-22: parser .34b, after pricing round 18 and round 20 arm G. Round 21 (2026-11-22, on the owner's request) changed how accuracy is measured (section 4.1) and adopted no pricing change.
+- **State described.** Production of this working copy as of 2026-11-22: parser .34b, after pricing round 18, round 20 arm G and rounds 22–24 (the same item first, city cells, a closely similar item before the family cells; section 2.2). Round 21 changed how accuracy is measured (section 4.1); since round 22 the goal is the accuracy of each unit price (adoption rule v3, section 4.8). These rounds are not on GitHub.
 - **Authority.** The code is the final authority on what production does. Where a report or a code comment disagrees with it, this file says what the code does. Section 2.13 lists the stale texts.
 - **Numbers.** Every number comes from the project's reports, its public README or the code, with what it was measured on. Fitted values are recomputed at every data rebuild. Those given here are of the 2026-11-21 build unless dated otherwise.
 - **"(model-computed)"** marks a figure that the project's own write-up derived from a textbook formula to explain a measured number. It is not a measurement.
@@ -117,6 +117,8 @@ This is the order of `estimate()` in `src/estimate_low_bid.py`.
 **The two-stage median.** Every reference price is (1) the median unit price across the bidders of one letting, then (2) the median of those per-letting medians across lettings. One letting has one vote. A 13-bidder letting does not outweigh a 3-bidder one, and one contractor loading a single line is absorbed inside its letting. The result is the price of the **median bidder**. The step down to the low bidder is taken once, on the total (section 2.4). `assert_all_bids_basis()` checks at load time that no contract or winning price is in the pool, because such a price must never be discounted again.
 
 Each cell carries the number of lettings behind it (`n_projects`), its median quantity, a dollar-weighted vintage year (it can be fractional) and a `usable` flag: `yes` with 5 or more lettings, `thin` with 3–4, `no` with fewer, `unclassified` for the unclassified families.
+
+**The same item first (rounds 22–24, 2026-11-22).** Before the three tiers, `_close_first()` looks for the same item: the token cells of the line's unit whose word set matches the line's with a Jaccard of at least 0.8 (`CLOSE_FIRST`; the identity constraints of `item_tokens.similar()` apply), a cell seen in even one earlier letting included. With such cells in the line's own quantity band, the price is the median of their earlier lettings' median bids, each escalated from its own year to the bid year (not from a cell vintage). With none there, the same item in other bands is used, each price scaled by clip((q ÷ q_letting)^beta, 0.5, 2), beta = the comparables' within-item quantity slope (about −0.2). A line that neither this nor the token tier can price is tried once more at a Jaccard of 0.6 (`FALLBACK_CLOSE`) before the band and family cells. City lines read the municipal-only cells first where those have at least 3 city lettings (`MUNI_CELLS`, round 10's MC, on since round 23). Forward tables cut every cell at the letting's date; the published path (the web app) reads every earlier letting. Price keys `token_close`, `token_close_other_band`, `token_near`, `token_near_other_band`; the trace lists the cells and the lettings, and the page reproduces the price from them. Measured on the unit-priced lines against the production of 2026-11-21: mean capped line |ln| 0.5285 → 0.4912 (cities), 0.4225 → 0.3984 (TxDOT). Lesson of rounds 21–27: pooling one item's history, each price escalated on its own, beat both the cell medians and every rule that narrowed the evidence to the newest or the own-city price.
 
 **Three tiers.** `item_market_price()` tries three tables in order. The unit is a hard key in all of them.
 
@@ -536,6 +538,8 @@ B and the arm are scored on the lettings that both can score. Lettings are resam
 ### 4.8 The adoption rule
 
 **History.** Rounds 1–4 required a significant gain in municipal mean abs log error, the floor, and an in-band share no more than 1 point below B's. From round 5 the in-band gate gave way to conditions (a)–(c) below. Round 11 added (d) and two scoring modes: *own* (the arm relearns its own P80 margin) and *B80* (it uses B's margin). Arms within 2.0 points of the lowest overshoot are tied; a tie prefers B80, then the simpler arm. Round 14 added a line track. Since 2026-11-21 the rule is "adoption rule v2" (`handoff/scratchpad/p50fix/ADOPTION_RULE_2026-11-21.md`). Since round 21 it is read on the unit-line measure.
+
+**Adoption rule v3 (2026-11-22; `handoff/scratchpad/p50fix/ADOPTION_RULE_V3_2026-11-22.md`).** The owner made the unit prices the goal. Scope: the unit-line measure (4.1). Lines: those of the lettings both B and the arm score, with at least 3 bidders, priced by both. Score E1 = mean over lines of min(|ln(ours ÷ median bid)|, ln 10). Track M (cities) passes when the city E1 falls with its 90% interval below zero, the city dollar error is not significantly worse and at most +2%, the city median line |ln| does not rise, and TxDOT lines are not significantly worse; track X is the same for TxDOT. Guards in every track: the P80 under rate at most 20% overall and per year at most max(20%, production + 3 points); the P50 median error at most production + 1.0 point. Stacked rounds read the guards against the production they started from.
 
 **Adoption rule v2.** The tool is a working aid for preparers, who look at unit prices and pick them. So more accurate line prices are worth installing on their own, as long as the totals do not get worse. A change goes live when it passes track T, or track U (or U+).
 
@@ -979,24 +983,24 @@ All figures are forward in time, on the 2026-11-21 build (README, "Where it stan
 
 ### 6.1 By market
 
-On the unit-line measure (section 4.1; the headline since 2026-11-22):
+On the unit-line measure (section 4.1; the headline since 2026-11-22), after rounds 22–24:
 
 | Unit-priced lines | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under | Lines: half within / within ±20% |
 |---|---|---|---|---|---|---|
-| **TxDOT** (DFW counties), 2023–26 | 801 | **16%** | 16% | 32% | **24% / 26% / 29%** | 30% / 37% |
-| **City / municipal** (DFW), 2024–26 | 227 | **21%** | 14% | 45% | **30% / 31% / 33%** | 41% / 30% |
+| **TxDOT** (DFW counties), 2023–26 | 801 | **15%** | 14% | 31% | **23% / 24% / 26%** | 28% / 40% |
+| **City / municipal** (DFW), 2024–26 | 227 | **20%** | 12% | 46% | **29% / 34% / 41%** | 39% / 31% |
 
-Exact values: municipal 13.66% under, 45.04% overshoot, 21.01% P50 error, mean |ln| 0.281; TxDOT 16.10%, 31.67%, 15.94%, 0.242. On the covered scope, which the app's P50 and P80 cover:
+Exact values: municipal 12.33% under, 45.90% overshoot, 19.77% P50 error, mean |ln| 0.275; TxDOT 13.61%, 30.93%, 14.59%, 0.222 (before rounds 22–24: 13.66%, 45.04%, 21.01%, 0.281; TxDOT 16.10%, 31.67%, 15.94%, 0.242). On the covered scope, which the app's P50 and P80 cover:
 
 | | Lettings | P50 median error | P80 under the low bid | Median overshoot | Overshoot at 70% / 75% / 80% not under |
 |---|---|---|---|---|---|
-| TxDOT (DFW counties), 2023–26 | 807 | 16% | 15% | 31% | 26% / 27% / 30% |
+| TxDOT (DFW counties), 2023–26 | 807 | 15% | 14% | 30% | 23% / 25% / 27% |
 | TxDOT engineers' estimates (same 451 lettings, official totals) | 451 | 21% | 14% | — | 19% / 22% / 23% |
-| Municipal (DFW), 2024–26 | 235 | 20% | 14% | 45% | 30% / 32% / 34% |
+| Municipal (DFW), 2024–26 | 235 | 21% | 14% | 47% | 27% / 32% / 39% |
 | Municipal engineers' estimates | 140 | about 15% | 33% | — | 20% / 21% / 25% |
 | Locked public test set, municipal (last confirmation) | 56 | 14% | 20% | 31% | — |
 
-Exact values: municipal 13.62% under, 44.80% overshoot, 19.52% P50 error; TxDOT 15.49%, 31.46%, 16.10%. For the engineer rows, "under" means their single published estimate was below the low bid. The locked-set row predates the latest data fixes and the scope change.
+Exact values: municipal 14.04% under, 47.07% overshoot, 20.57% P50 error; TxDOT 13.51%, 29.75%, 14.99% (before rounds 22–24: 13.62%, 44.80%, 19.52%; TxDOT 15.49%, 31.46%, 16.10%). For the engineer rows, "under" means their single published estimate was below the low bid. The locked-set row predates the latest data fixes and the scope change.
 
 - **Small municipal jobs** (low bid under $0.5M, 74 lettings): P50 runs about 20% high; P50 error 24%.
 - **Jobs over $2M:** P50 runs about 4% low, and P80 is under the low bid on 25% of them. This is where the unders concentrate.

@@ -155,8 +155,11 @@ class Safety(unittest.TestCase):
         """2026-11-21: "Embankment Fill 48,600 CF" priced from the single
         earlier letting in CF carried half the expected low bid. The results
         must name such a line; P50 / P80 must not change."""
-        base = [item("Block Sod, Bermuda", "SY", 9500, 1),
-                item("Rock Riprap 18 inch", "CY", 640, 2)]
+        # base lines backed by many earlier projects (since rounds 22-24 a
+        # riprap wording is priced from 2 lettings of a similar item, so the
+        # alert rightly names it; sidewalk and curb have 35 and 48)
+        base = [item("4 in Concrete Sidewalk", "SY", 800, 1),
+                item("Concrete Curb and Gutter", "LF", 1500, 2)]
         heavy = base + [item("Embankment Fill", "CF", 48600, 3)]
         r = estimate(heavy, n=6, bid_date="2026-11-21", work_type="")
         ln = r["lines"][-1]
@@ -612,19 +615,30 @@ class References(unittest.TestCase):
         """For every priced line: the median of the listed lettings' median
         bids is the estimator's published cell price, and times the trace's
         own factors (size scaling, quantity factor, escalation) it is the
-        line's price -- to the last bit."""
+        line's price -- to the last bit.  Since rounds 22-24 a line priced
+        from the same (or a closely similar) item ("close") is reproduced
+        from its own lettings, each escalated from its own year; the older
+        tiers are exercised with those switches off."""
+        E = ep._E()
         kinds = set()
-        for req in (self.hw_req, self.creek_req, self.tx_req):
-            for rr in self._all(req):
-                if rr.get("special"):
-                    continue
-                with self.subTest(line=rr["description"],
-                                  market=req["market"]):
-                    rep = rr["reproduced"]
-                    self.assertTrue(rep["rows_match"], rep)
-                    self.assertTrue(rep["price_match"], rep)
-                    kinds.add(rr["kind"])
-        self.assertEqual(kinds, {"tok", "band", "fam"})
+
+        def run():
+            for req in (self.hw_req, self.creek_req, self.tx_req):
+                for rr in self._all(req):
+                    if rr.get("special"):
+                        continue
+                    with self.subTest(line=rr["description"],
+                                      market=req["market"]):
+                        rep = rr["reproduced"]
+                        self.assertTrue(rep["rows_match"], rep)
+                        self.assertTrue(rep["price_match"], rep)
+                        kinds.add(rr["kind"])
+        run()
+        self.assertIn("close", kinds)
+        with E.pricing_rule(close_first=False, fallback_close=False,
+                            muni_cells=False):
+            run()
+        self.assertEqual(kinds, {"tok", "band", "fam", "close"})
 
     def test_references_are_public_and_dated_before_the_bid_date(self):
         public, other = public_keys()

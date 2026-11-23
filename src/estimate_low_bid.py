@@ -462,7 +462,7 @@ def uncovered_quote(item):
 #        is owner-set money also when >= D_MIN_BIDDERS distinct bidders quote
 #        one identical unit price (max - min <= 0.01) on an LS / allowance-like
 #        line (identical_bid_owner_set)
-MUNI_CELLS = False                 # MC: OFF until the confirmation passes
+MUNI_CELLS = True                  # MC: ON since round 23 (2026-11-22), see CLOSE_FIRST
 MUNI_CELLS_NMIN = 3                # municipal cell: >= 3 municipal lettings
 F1_PIPE_ONLY = False               # F1P: OFF until the confirmation passes
 F1P_FAMILIES = ("storm_pipe", "water_pipe", "sanitary_pipe", "encasement")
@@ -537,6 +537,26 @@ ROUND17_AB2 = ("abandon_identity", "abandon_family_key")
 # stay this pass's own.  OFF is production; pricing_rule(p80_from_b=True), or
 # a _b80 preset (round16_c_b80, round17_ab_b80, round18_x1_b80), turns it on.
 P80_FROM_B = True                  # B80: ON in production since round 18
+# ROUNDS 22-24 (2026-11-22; adoption rule v3, unit prices first): the same item
+# first.  An estimator prices a line from earlier bids on the same item.
+# CLOSE_FIRST, tried before the token tier: the token cells whose word set
+# matches the line's with Jaccard >= jmin (same unit) are the same item; with
+# cells in the line's own quantity band, the price is the median of their
+# earlier lettings' prices (each letting's median bidder), each escalated from
+# its own year; with none there and other_bands, the same item in other bands,
+# each price moved by clip((q / q_letting) ** beta, 0.5, 2), beta = the
+# comparables' within-item quantity slope.  min_cell_n: earlier lettings a cell
+# needs (1: cities reuse their item wording from job to job).
+# FALLBACK_CLOSE: the same rule at a lower jmin, tried only for a line that
+# CLOSE_FIRST and the token tier cannot price, just before the band tier.
+# Measured (forward, unit-line scope, against production of 2026-11-21 with MC
+# off): mean capped line |ln| municipal 0.5285 -> 0.4912, TxDOT 0.4225 ->
+# 0.3984; P80 under the low bid 31 -> 28 of 227 city lettings, 129 -> 109 of
+# 801 TxDOT (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND22-24.md).
+CLOSE_FIRST_SETTINGS = {"jmin": 0.8, "min_cell_n": 1, "other_bands": True}
+FALLBACK_CLOSE_SETTINGS = {"jmin": 0.6, "min_cell_n": 1, "other_bands": True}
+CLOSE_FIRST = dict(CLOSE_FIRST_SETTINGS)
+FALLBACK_CLOSE = dict(FALLBACK_CLOSE_SETTINGS)
 # ROUND 21 (2026-11-22): the project's owner asked for accuracy to be measured
 # without the lump-sum and the not-covered lines: lump sums such as
 # mobilization and temporary erosion control are set by the engineer by
@@ -688,7 +708,7 @@ def muni_forward_kinds(pool, avail):
 
 @contextlib.contextmanager
 def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
-                 txdot_c4d1=True, coverage_scope=True, muni_cells=False,
+                 txdot_c4d1=True, coverage_scope=True, muni_cells=True,
                  cmp_removal_identity=False, f1_pipe_only=False,
                  family_cell_t2=False, identical_bid_owner_set=False,
                  round10_core=False, round11_core_not2=False,
@@ -699,7 +719,8 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
                  round17_ab2_b80=False,
                  clamp_high_bidders=True, round16_c=False,
                  round16_c_b80=False,
-                 round18_x1=False, round18_x1_b80=False):
+                 round18_x1=False, round18_x1_b80=False,
+                 close_first=True, fallback_close=True):
     """Run a block under another combination of the switches; the defaults
     are production's.
     coverage_scope=False: the full-total scope before 2026-11-20 (every line
@@ -739,6 +760,10 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
     old17 = (item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY,
              g["P80_FROM_B"])
     old18 = g["CLAMP_ABOVE_TOP_BIN"]
+    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"])
+    g["CLOSE_FIRST"] = dict(CLOSE_FIRST_SETTINGS) if close_first else None
+    g["FALLBACK_CLOSE"] = (dict(FALLBACK_CLOSE_SETTINGS) if fallback_close
+                           else None)
     pre = set()                         # the switches the presets name
     for nm, on in (("round18_x1", round18_x1),
                    ("round18_x1_b80", round18_x1_b80)):
@@ -782,6 +807,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY, \
             g["P80_FROM_B"] = old17
         g["CLAMP_ABOVE_TOP_BIN"] = old18
+        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"] = old22
 
 
 class SizeCells:
@@ -1396,6 +1422,8 @@ def production_b():
     old = tuple(g[n] for n in B_RULE_SWITCHES)
     old_e = cmp_mod.MUNI_REMOVAL_IDENTITY
     old_ab = (item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY)
+    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"])
+    g["CLOSE_FIRST"] = g["FALLBACK_CLOSE"] = None   # rounds 22-24
     for n in B_RULE_SWITCHES:
         g[n] = False
     cmp_mod.MUNI_REMOVAL_IDENTITY = False
@@ -1407,6 +1435,7 @@ def production_b():
             g[n] = v
         cmp_mod.MUNI_REMOVAL_IDENTITY = old_e
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY = old_ab
+        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"] = old22
 
 
 class GuardPath:
@@ -1642,6 +1671,14 @@ class Tables:
             self.ref_m = _MuniMap(cm["fam"], None, MUNI_CELLS_NMIN, "fam", {})
         # low confidence: the earlier low bidders' share per class (display only)
         self.lowconf = LowConfShare(pool, avail) if LOWCONF else None
+        # rounds 22-24: the same item first reads every token cell's earlier
+        # lettings (no date cut: the published token table has none either)
+        self.tok_kind = self.tok_inv_all = None
+        if CLOSE_FIRST or FALLBACK_CLOSE:
+            cc = _reference_cells(pool)
+            self.tok_kind = _FwdKind(cc["tok"], "tok", 2, avail)
+            self.tok_inv_all = cc["tok_inv_all"]
+            self.close_D = "9999-12-31"
         # P_L (round 13): the market levels over every letting (forward
         # reads still stop before the schedule's own bid date)
         self.market_level = (MarketLevel(_reference_cells(pool),
@@ -1851,6 +1888,81 @@ def escalation(tab, from_year, to_year, market):
                                         if not k.startswith("_"))}
 
 
+def _close_beta(tab, market):
+    """Rounds 22-24: the comparables' within-item quantity slope for a market."""
+    pools = getattr(tab, "comparables", None) or {}
+    p = pools.get(market) if hasattr(pools, "get") else None
+    if p is None:
+        return -0.18
+    cut = min(getattr(tab, "D", None) or "9999-12-31", comparables.DEV_END)
+    return p.bg.at(cut)[0]
+
+
+def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
+                 tag="token_close", label="same item"):
+    """Rounds 22-24 (CLOSE_FIRST, FALLBACK_CLOSE): {out, why} pricing a line from
+    the same (or a similar) item's earlier lettings, or None (the tiers).
+    Forward tables cut at their date D; published tables at close_D (none)."""
+    kind = getattr(tab, "tok_kind", None)
+    inv = getattr(tab, "tok_inv_all", None)
+    D = getattr(tab, "D", None) or getattr(tab, "close_D", None)
+    if kind is None or inv is None or not D or not to_year:
+        return None
+    cf = cfg or CLOSE_FIRST
+    jmin, mn = cf.get("jmin", 0.8), cf.get("min_cell_n", 2)
+    cand = set()
+    for w in t:
+        for k in inv.get(unit, {}).get(w, ()):
+            cand.add(k)
+    same, other = [], []
+    for k in sorted(cand, key=lambda k: (k[2], sorted(k[0]))):
+        j = item_tokens.similar(t, k[0])
+        if j < jmin or j <= 0:
+            continue
+        obs = kind.obs(k, D)
+        if len({o[1] for o in obs}) < mn:
+            continue
+        (same if k[2] == qb0 else other).append((j, k, obs))
+    sel, qadj = same, False
+    if not sel and cf.get("other_bands"):
+        sel, qadj = other, True
+    if not sel:
+        return None
+    beta = _close_beta(tab, market) if qadj else 0.0
+    vals, ys, lets = [], [], set()
+    jm = min(j for j, _, _ in sel)
+    for j, k, obs in sel:
+        for dt, pk, pr, q, yr in obs:
+            if not pr or pr <= 0:
+                continue
+            esc = escalation(tab, yr, to_year, market) if yr else None
+            f = (esc or {}).get("factor") or 1.0
+            if qadj and q and q > 0 and quantity and quantity > 0:
+                f *= min(2.0, max(0.5, (quantity / q) ** beta))
+            vals.append(pr * f)
+            lets.add(pk)
+            if yr:
+                ys.append(yr)
+    if not vals:
+        return None
+    n = len(lets)
+    return {"out": {"price_key": (tag + "_other_band" if qadj else tag),
+                    "price": statistics.median(vals), "n_projects": n,
+                    "usable": ("yes" if n >= 5 else "thin" if n >= 3
+                               else "no"),
+                    "token_match_jaccard": round(jm, 4),
+                    "token_candidates": len(sel), "qty_band": qb0,
+                    "vintage_year": (sum(ys) / len(ys)) if ys else None,
+                    "close_jmin": jmin, "close_beta": beta if qadj else None,
+                    "close_cells": [[sorted(k[0]), k[1], k[2]]
+                                    for _, k, _ in sel],
+                    "close_lets": sorted(lets)},
+            "why": (label + " (Jaccard >= %.2f): %d earlier letting(s)%s, "
+                    "each escalated from its own year"
+                    % (jmin, n, " in other quantity bands, quantity-adjusted"
+                       if qadj else ""))}
+
+
 def _r13_level(tab, out, kind, key, fk, market):
     """P_L (MUNI_TXDOT_LEVEL; round 13): a priced municipal line from a
     "band" cell or a "fam" cell (the family cell, the substituted or unsized
@@ -1898,6 +2010,13 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     if qb0 and unit and tab.ref_tok:
         t = item_tokens.tokens(description or "")
         if t:
+            if CLOSE_FIRST:                      # rounds 22-23: the same item
+                cf = _close_first(tab, t, unit, qb0, quantity, to_year,
+                                  market)
+                if cf is not None:
+                    out.update(cf["out"])
+                    out["why"].append(cf["why"])
+                    return out
             cand = set()
             for w in t:
                 for k in tab.tok_inv.get(unit, {}).get(w, ()):
@@ -1970,6 +2089,18 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 out["why"].append(
                     "matched on item words, Jaccard %.2f over %d candidate "
                     "cells" % (pick[0], len(hits)))
+                return out
+
+    # Round 24 (FALLBACK_CLOSE): a wider word match before the family tables.
+    if FALLBACK_CLOSE and qb0 and unit and tab.ref_tok:
+        t_fb = item_tokens.tokens(description or "")
+        if t_fb:
+            cf = _close_first(tab, t_fb, unit, qb0, quantity, to_year, market,
+                              cfg=FALLBACK_CLOSE, tag="token_near",
+                              label="similar item")
+            if cf is not None:
+                out.update(cf["out"])
+                out["why"].append(cf["why"])
                 return out
 
     # Tier 1: the band-keyed reference, where it has >= 2 lettings behind it.
@@ -3183,6 +3314,11 @@ def _reference_cells(rows, sizes=None, avail=None):
             for w in k[0]:
                 inv[k[1]][w].append(k)
     cells["tok_inv"] = inv
+    inv_all = collections.defaultdict(lambda: collections.defaultdict(list))
+    for k in cells["tok"]:
+        for w in k[0]:
+            inv_all[k[1]][w].append(k)
+    cells["tok_inv_all"] = inv_all    # rounds 22-24: every token cell
     # F1's size cells, from the same rows (None without sizes)
     cells["size"] = (SizeCells(rows, sizes, avail or {})
                      if sizes is not None else None)
@@ -3676,6 +3812,20 @@ class _FwdKind:
         self.last[k] = (L, r)
         return r
 
+    def obs(self, k, D):
+        """Rounds 22-24: (availability date, letting, median price, median
+        quantity, year) of cell k's lettings available before D."""
+        by = self.c.get(k)
+        if by is None:
+            return []
+        o = self.order.get(k)
+        if o is None:
+            lst = sorted(by, key=lambda pk: (self.av.get(pk, NEVER), pk))
+            o = self.order[k] = ([self.av.get(pk, NEVER) for pk in lst], lst)
+        L = bisect.bisect_left(o[0], D)
+        return [(o[0][i], o[1][i], e[0], e[1], e[2])
+                for i in range(L) for e in by[o[1][i]]]
+
 
 class _FwdMap:
     """One _FwdKind at one cutoff, with _HeldOutMap's interface."""
@@ -3946,6 +4096,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                         cells["size"], pools, t1,
                                         muni_kinds=kinds_m)
             ft.lowconf = lch
+            ft.tok_kind = kinds["tok"]          # rounds 22-24: _close_first
+            ft.tok_inv_all = cells.get("tok_inv_all")
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
@@ -5016,7 +5168,8 @@ def _selftest():
     # cell; forward, a letting dated D and later ones never count.  MC is OFF
     # by default (round 10 CORE), so these run under pricing_rule(muni_cells=
     # True)
-    chk("24 MC is off in production", MUNI_CELLS, False)
+    chk("24 MC is on in production (since round 23, 2026-11-22)", MUNI_CELLS,
+        True)
     pool23, av23 = [], {}
     n_mu = MUNI_CELLS_NMIN
     for i in range(n_mu + 7):                      # TxDOT first, then municipal
@@ -5042,8 +5195,9 @@ def _selftest():
     t23.disc_muni = dict(t23.disc)
     with pricing_rule(muni_cells=True):
         kinds23, cm23 = muni_forward_kinds(pool23, av23)
-    chk("24 MC off: no municipal cells are built",
-        muni_forward_kinds(pool23, av23), (None, None))
+    with pricing_rule(muni_cells=False):
+        mc_off23 = muni_forward_kinds(pool23, av23)
+    chk("24 MC off: no municipal cells are built", mc_off23, (None, None))
     t23.ref_tok_m = _MuniMap(cm23["tok"], None, MUNI_CELLS_NMIN, "tok", {})
     t23.ref_band_m = _MuniMap(cm23["band"], None, MUNI_CELLS_NMIN, "band", {})
     t23.ref_m = _MuniMap(cm23["fam"], None, MUNI_CELLS_NMIN, "fam", {})
@@ -5088,7 +5242,7 @@ def _selftest():
     chk("24 MC forward: on the last municipal letting's own date only the "
         "earlier ones count (pooled cell); after it, the municipal cell",
         f23, (statistics.median([2.0] * 7 + [6.0] * (n_mu - 1)), 6.0))
-    chk("24 the switch is restored (off)", MUNI_CELLS, False)
+    chk("24 the switch is restored (on)", MUNI_CELLS, True)
 
     # 25 round 10 CORE = MC + E + F1P + T2 + D, every switch OFF by default:
     # the preset round10_core turns on exactly those five and is undone after
@@ -5103,11 +5257,12 @@ def _selftest():
         on25 = sw25()
     with pricing_rule(muni_cells=True):
         mc25 = sw25()
-    chk("25 production: the five off; round10_core turns on exactly the five; "
-        "muni_cells alone only MC; restored after",
+    chk("25 production: MC on (round 23), the other four off; round10_core "
+        "turns on exactly the five; muni_cells alone only MC; restored after",
         (off25, on25, mc25, sw25(), len(ROUND10_CORE)),
-        ((False,) * 5, (True,) * 5, (True, False, False, False, False),
-         (False,) * 5, 5))
+        ((True, False, False, False, False), (True,) * 5,
+         (True, False, False, False, False),
+         (True, False, False, False, False), 5))
     chk("25 F1P: pipe-like families; pipe_fittings only when its size is a "
         "diameter (not the 4 of '2 1/4 in')",
         [_f1p_ok(f, d, z) for f, d, z in (
@@ -5170,7 +5325,8 @@ def _selftest():
     chk("25 E: the municipal comparables identity carries the removal flag "
         "(not TxDOT, not remove-and-replace, not with the switch off)",
         (e_off,) + e_on, (False, True, False, False))
-    chk("25 the switches are restored (off)", sw25(), (False,) * 5)
+    chk("25 the switches are restored (MC on, four off)", sw25(),
+        (True, False, False, False, False))
 
     # 26 round 11's selected arm: the preset round11_core_not2 turns on
     # exactly MC, E, F1P and D (not T2), and is undone after its block
@@ -5179,8 +5335,8 @@ def _selftest():
     chk("26 round11_core_not2 = round10_core without T2; restored after",
         (on26, sw25(), ROUND11_CORE_NOT2,
          tuple(s for s in ROUND10_CORE if s != "family_cell_t2")),
-        ((True, True, True, False, True), (False,) * 5, ROUND11_CORE_NOT2,
-         ROUND11_CORE_NOT2))
+        ((True, True, True, False, True), (True, False, False, False, False),
+         ROUND11_CORE_NOT2, ROUND11_CORE_NOT2))
 
     # 27 low confidence (LOWCONF): classes, the forward history, and the block is
     # presentation only -- the same schedule gives the same P50/P80 with it
@@ -5582,6 +5738,20 @@ def _selftest():
         off36 = sw36()
     chk("36 the three named False = production before round 18", off36,
         (False,) * 4)
+
+    # 38. rounds 22-24: production values; production_b and pricing_rule
+    chk("38 production: CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS on",
+        (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS),
+        (CLOSE_FIRST_SETTINGS, FALLBACK_CLOSE_SETTINGS, True))
+    with production_b():
+        pb38 = (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS)
+    chk("38 production_b clears all three", pb38, (None, None, False))
+    with pricing_rule(close_first=False, fallback_close=False,
+                      muni_cells=False):
+        off38 = (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS)
+    chk("38 pricing_rule turns them off and back on",
+        (off38, CLOSE_FIRST is not None, MUNI_CELLS),
+        ((None, None, False), True, True))
 
     # 37. round 21: the unit-line scope (SCOPE_UNIT_LINES, default OFF)
     chk("37 scope_lump_sum: LS, LOT, mobilization in any unit; not a unit line",

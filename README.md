@@ -13,7 +13,7 @@ The focus is municipal work in the Dallas–Fort Worth area, especially creek er
 
 The model is trained **only on public bid tabulations**. Every number it reports was measured **forward in time**: each letting is priced using only lettings dated before it, the way the tool would actually be used.
 
-> **Status: work in progress.** The data pipeline, the evaluation framework, the confirmed pricing changes and the web app are in place. TxDOT accuracy is near engineer level; municipal accuracy is still short of the goal (see below). Since 2026-11-22 accuracy is measured on the unit-priced lines: lump sums and not-covered lines are left out of both sides (round 21). Further model work runs only when the owner asks. Maintainers and coding agents start with [`AGENTS.md`](AGENTS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).
+> **Status: work in progress.** The data pipeline, the evaluation framework, the confirmed pricing changes and the web app are in place. TxDOT accuracy is near engineer level; municipal accuracy is still short of the goal (see below). Since 2026-11-22 accuracy is measured on the unit-priced lines: lump sums and not-covered lines are left out of both sides (round 21), and the goal is the accuracy of each unit price (rounds 22–27, this working copy). Further model work runs only when the owner asks. Maintainers and coding agents start with [`AGENTS.md`](AGENTS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ---
 
@@ -86,10 +86,17 @@ All figures are forward in time: each letting is priced from lettings dated befo
 
 | Unit-priced lines | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under | Lines: half within / within ±20% |
 |---|---|---|---|---|---|---|
-| **TxDOT** (DFW counties), 2023–26 | 801 | **16%** | 16% | 32% | **24% / 26% / 29%** | 30% / 37% |
-| **City / municipal** (DFW), 2024–26 | 227 | **21%** | 14% | 45% | **30% / 31% / 33%** | 41% / 30% |
+| **TxDOT** (DFW counties), 2023–26 | 801 | **15%** | 14% | 31% | **23% / 24% / 26%** | 28% / 40% |
+| **City / municipal** (DFW), 2024–26 | 227 | **20%** | 12% | 46% | **29% / 34% / 41%** | 39% / 31% |
 
-Leaving the lump sums out narrows the spread of city estimates (mean |ln(P50 ÷ low)| 0.304 → 0.281) but barely moves the headline figures: the unit-priced lines carry nearly all of the error, and on small jobs high lump sums had partly offset low unit prices. Exact values: municipal 13.66% under, 45.04% overshoot, 21.01% P50 error; TxDOT 16.10%, 31.67%, 15.94%.
+Figures since rounds 22–24 (below). Exact values: municipal 12.33% under, 45.90% overshoot, 19.77% P50 error; TxDOT 13.61%, 30.93%, 14.59%. Before them (round 21): municipal 13.66%, 45.04%, 21.01%; TxDOT 16.10%, 31.67%, 15.94%, half of lines within 41% (cities) and 30% (TxDOT). Leaving the lump sums out narrows the spread of city estimates (mean |ln(P50 ÷ low)| 0.304 → 0.281) but barely moves the headline figures: the unit-priced lines carry nearly all of the error, and on small jobs high lump sums had partly offset low unit prices.
+
+**Rounds 22–27 (2026-11-22, this working copy only): unit prices first.** The owner made the accuracy of each unit price the goal (lump-sum and not-covered lines excepted). P50 and P80 stay, with guard rails: P80 under the low bid on at most 20% of lettings, and the P50 error not worse by more than 1 point. Three rules passed and are on:
+- *The same item first.* A line is priced from the earlier bids on the same item: item words matching at 80% or more, even an item bid only once before (cities reuse their wording from job to job). Each earlier letting's median bid is escalated from its own year and the median of those is taken; bids from other quantity bands are adjusted for quantity.
+- *City history first* for city lines (round 10's municipal cells), TxDOT history where the city has none.
+- *A closely similar item* (words matching at 60% or more) before the family-wide cells.
+
+Against the production of 2026-11-21, on the unit-priced lines: the mean line error (|ln(ours ÷ median bid)|, capped at 10×) fell from 0.529 to 0.491 for cities and from 0.423 to 0.398 for TxDOT (90% intervals below zero at each step); half of city lines are within 39% of the median bid (was 41%); the city P50 error went from 21.0% to 19.8% and the P80 under count from 31 to 28 of 227. The cost: the city median overshoot rose from 45.0% to 45.9%, and on the app's own scope (lump sums included) from 44.8% to 47.1% with the P50 error 19.5% → 20.6%: city P50s moved up about 3% against the lower tail. Tried and rejected: the newest price first, the city's own last price, pipe material and method as hard constraints (no effect), pooling the loose word matches, quantity scaling inside a band, and keeping well-supported family cells over thin close matches (fewer dollars off, more lines grossly off).
 
 **Round 21 (2026-11-22): the newest price of the same item first.** Estimators take the newest price of the same item, use older jobs only when nothing recent exists, and move those by a factor. Fourteen variants of that rule were registered and scored against production on this measure. None was adopted.
 - *TxDOT:* the newest-price rules lowered the P50 error by 0.9–1.5 points (90% intervals below zero) and the under rate by up to 2.0 points. The median overshoot did not fall significantly, and the largest-quantity lines (25,000 units and more) moved away from the bids in dollars.
@@ -100,9 +107,9 @@ Leaving the lump sums out narrows the spread of city estimates (mean |ln(P50 ÷ 
 
 | | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under |
 |---|---|---|---|---|---|
-| **TxDOT** (DFW counties), 2023–26 | 807 | **16%** | 15% | 31% | **26% / 27% / 30%** |
+| **TxDOT** (DFW counties), 2023–26 | 807 | **15%** | 14% | 30% | **23% / 25% / 27%** |
 | TxDOT engineers' own estimates (same 451 lettings, official totals) | 451 | 21% | 14% | — | 19% / 22% / 23% |
-| **City / municipal** (DFW), 2024–26 | 235 | **20%** | 14% | 45% | **30% / 32% / 34%** |
+| **City / municipal** (DFW), 2024–26 | 235 | **21%** | 14% | 47% | **27% / 32% / 39%** |
 | Municipal engineers' own estimates | 140 | ~15% | 33% | — | 20% / 21% / 25% |
 | Locked public test set, municipal (last confirmation) | 56 | 14% | 20% | 31% | — |
 
