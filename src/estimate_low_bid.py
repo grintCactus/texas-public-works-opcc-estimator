@@ -537,6 +537,22 @@ ROUND17_AB2 = ("abandon_identity", "abandon_family_key")
 # stay this pass's own.  OFF is production; pricing_rule(p80_from_b=True), or
 # a _b80 preset (round16_c_b80, round17_ab_b80, round18_x1_b80), turns it on.
 P80_FROM_B = True                  # B80: ON in production since round 18
+# ROUND 21 (2026-11-22): the project's owner asked for accuracy to be measured
+# without the lump-sum and the not-covered lines: lump sums such as
+# mobilization and temporary erosion control are set by the engineer by
+# convention, so the estimate is judged on the unit-priced lines it prices
+# from bids.
+# SCOPE_UNIT_LINES (default OFF: production's P50 / P80 and calibration keep
+# the covered scope): calibrate_forward builds each back-test schedule
+# WITHOUT its lump-sum lines (scope_lump_sum: an LS-type unit, or any
+# mobilization line) and without owner-set money.  The actual is the low
+# bidder's own amount on the remaining covered lines that the pass priced;
+# uncovered and unpriced lines are out of both sides.  A letting needs
+# MIN_SCHEDULE_ITEMS such lines.  Centring, the P80 divisor and the guard are
+# fitted on these records.  src/unit_line_accuracy.py turns it on and scores.
+SCOPE_UNIT_LINES = False
+SCOPE_LS_UNITS = frozenset(("LS", "L.S.", "LUMP SUM", "LOT", "JOB"))
+RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
 # what production_b() turns off (with comparables.MUNI_REMOVAL_IDENTITY and
 # item_tokens.ABANDON_IDENTITY / ABANDON_FAMILY_KEY)
 B_RULE_SWITCHES = ("MUNI_CELLS", "F1_PIPE_ONLY", "FAMILY_CELL_T2",
@@ -1017,6 +1033,14 @@ def lowconf_class(family, unit, description=""):
             if rx.search(d):
                 return name
     return None
+
+
+def scope_lump_sum(family, unit, description=""):
+    """Round 21: a lump-sum line, out of the unit-line scope: an LS-type unit,
+    or a mobilization line in any unit."""
+    u = (unit or "").strip().upper()
+    return (u in SCOPE_LS_UNITS
+            or lowconf_class(family, unit, description) == "mobilization")
 
 
 def lowconf_size_class(x):
@@ -3853,6 +3877,10 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         d["bt"][b] += q * u
         k = (fam, un, sz, qty_shape.band_of(q), dn)
         d["prices"][k].append(u)
+        if RECORD_LINES:                       # round 21: every bidder's amount
+            ba_ = d.setdefault("bamt_all", {}).setdefault(
+                k, collections.defaultdict(float))
+            ba_[b] += q * u
         if IDENTICAL_BID_OWNER_SET:
             d["nb"][k].add(b)                  # D: distinct bidders per key
         if COVERAGE_SCOPE and line_coverage(dn, fam, un):
@@ -3892,6 +3920,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         for k in sched:
             fam, un, sz, bd, dn = k
             fx_k, by_d = schedule_owner_set(d, k)
+            if SCOPE_UNIT_LINES and (fx_k or scope_lump_sum(fam, un, dn)):
+                continue                       # round 21: out of the scope
             if fx_k:
                 items.append({"family": fam, "unit": un, "size_bucket": sz,
                               "quantity": sched[k], "description": dn,
@@ -3905,6 +3935,9 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                               "quantity": qr, "description": dn, "key": k,
                               "size_in": lsz.get((pk,) + k)})
                 keys.append(k)
+        if SCOPE_UNIT_LINES and len(set(keys)) < MIN_SCHEDULE_ITEMS:
+            cov["scope_under_%d_lines" % MIN_SCHEDULE_ITEMS] += 1
+            continue
         yr = d["yr"].most_common(1)[0][0] if d["yr"] else ""
         if D != ft_d:
             pooled, muni = fdisc.at(D)
@@ -3933,12 +3966,16 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             if not (t.get("fixed_amount") or t.get("price")):
                 ok[k] = False
         ck = [k for k in sched if k not in unc]      # the covered lines
+        if SCOPE_UNIT_LINES:
+            sk_ = set(keys)
+            ck = [k for k in ck if k in sk_]         # round 21: in the scope
         pr = sum(1 for k in ck if ok[k])
         tot, fixed = r["market_total"], r["fixed_total"]
         if pr < 0.9 * len(ck) or tot <= 0:
             cov["under_90pct_priced"] += 1
             continue
-        cv = covered_actual(d, unc, wt)
+        cv = (scope_actual(d, ck, ok, unc, wt) if SCOPE_UNIT_LINES
+              else covered_actual(d, unc, wt))
         if cv is None:
             cov["no_covered_low"] += 1
             continue
@@ -3986,6 +4023,9 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                     "mob_low": ml, "gc_ls_low": gl})
             if COVERAGE_SCOPE:
                 rec.update(cv)
+            if RECORD_LINES:
+                rec["lines"] = _line_records(d, sched, items, keys,
+                                             r["trace"], unc, ok)
             per_letting.append(rec)
 
     rows_out = []
@@ -4067,6 +4107,49 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             wr.writeheader()
             wr.writerows(rows_out)
     return rows_out, cov
+
+
+def scope_actual(d, ck, ok, unc, low):
+    """Round 21 (SCOPE_UNIT_LINES): the low bidder's own amount on the
+    scope's covered lines ck that the pass priced.  Lump sums, owner-set
+    money, uncovered and unpriced lines are out of both sides.  None when
+    nothing positive is left."""
+    act = sum(d["wamt"].get(k, 0.0) for k in ck if ok[k])
+    if act <= 0:
+        return None
+    unp = sum(d["wamt"].get(k, 0.0) for k in ck if not ok[k])
+    unc_amt = sum(d["wamt"].get(k, 0.0) for k in unc)
+    return {"actual_low": act, "actual_low_full": low,
+            "uncovered_low": unc_amt, "scope_unpriced_low": unp,
+            "scope_out_low": low - act - unp - unc_amt,
+            "n_scope_lines": sum(1 for k in ck if ok[k]),
+            "n_uncovered_lines": len(unc)}
+
+
+def _line_records(d, sched, items, keys, trace, unc, ok):
+    """Round 21 (RECORD_LINES): per schedule key passed to estimate():
+    [family, unit, size, band, description, quantity, ours (market level,
+    before the discount), low bidder's amount, median bidder's amount,
+    bidders, price key, uncovered, priced]."""
+    agg = collections.OrderedDict()
+    for k, it, t in zip(keys, items, trace):
+        a = agg.setdefault(k, [0.0, collections.Counter(), False])
+        if t.get("uncovered"):
+            a[2] = True
+            continue
+        q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+        if t.get("price") and q > 0:
+            a[0] += t["price"] * q
+            a[1][t.get("price_key") or ""] += 1
+    out = []
+    ba = d.get("bamt_all") or {}
+    for k, (ours, pkc, un_) in agg.items():
+        v = [x for x in (ba.get(k) or {}).values() if x > 0]
+        out.append(list(k) + [sched.get(k), ours, d["wamt"].get(k, 0.0),
+                              statistics.median(v) if v else None, len(v),
+                              pkc.most_common(1)[0][0] if pkc else "",
+                              un_, bool(ok[k]) and not un_])
+    return out
 
 
 def covered_actual(d, unc, low):
@@ -5499,6 +5582,25 @@ def _selftest():
         off36 = sw36()
     chk("36 the three named False = production before round 18", off36,
         (False,) * 4)
+
+    # 37. round 21: the unit-line scope (SCOPE_UNIT_LINES, default OFF)
+    chk("37 scope_lump_sum: LS, LOT, mobilization in any unit; not a unit line",
+        [scope_lump_sum("other", "LS", "x"), scope_lump_sum("other", "lot", "x"),
+         scope_lump_sum("mobilization", "EA", "mobilization"),
+         scope_lump_sum("storm_pipe", "LF", "18 in rcp storm sewer")],
+        [True, True, True, False])
+    d37 = {"wamt": {"a": 100.0, "b": 50.0, "c": 30.0, "u": 20.0}}
+    ok37 = collections.defaultdict(lambda: True)
+    ok37["c"] = False
+    cv37 = scope_actual(d37, ["a", "b", "c"], ok37, {"u"}, 250.0)
+    chk("37 scope_actual: priced scope lines only; the rest accounted",
+        (cv37["actual_low"], cv37["scope_unpriced_low"],
+         cv37["uncovered_low"], cv37["scope_out_low"],
+         cv37["n_scope_lines"]), (150.0, 30.0, 20.0, 50.0, 2))
+    chk("37 nothing priced in the scope -> None",
+        scope_actual(d37, ["c"], ok37, set(), 250.0), None)
+    chk("37 the scope is off in production", (SCOPE_UNIT_LINES, RECORD_LINES),
+        (False, False))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

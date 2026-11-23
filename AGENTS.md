@@ -19,7 +19,7 @@ A working aid for estimators who prepare an opinion of probable construction cos
 5. **Every accuracy figure is forward in time:** each letting is priced from lettings dated before it. Never report leave-one-out or in-sample figures as accuracy.
 6. **The locked public test set is not for development.** `data/test_holdout/public_holdout.csv` lists files that never train anything. It is opened only to confirm a decision registered beforehand in `data/test_holdout/REGISTRATIONS.md`, with `src/holdout_eval.py --confirm`, and every opening is logged. Develop on `--decoy`. Never choose between variants or tune on it. After four openings, new confirmations use lettings dated after 2026-11-20 instead.
 7. **Register before scoring.** A change to pricing, calibration or the parser's item rules is written down with its pass/fail rule before it is scored (`docs/METHOD.md`, "Adoption rule"). The P80 under rate is a hard floor in every track.
-8. **Model work is paused.** The owner stopped algorithm optimization on 2026-11-21 after round 20. Do not start a pricing round, a parser round or a data rebuild unless the owner asks for it. Fixes that leave every number identical (verified) are fine.
+8. **Model work runs on the owner's request only.** Algorithm optimization stopped on 2026-11-21 after round 20; on 2026-11-22 the owner asked for round 21 (accuracy measured on the unit-priced lines; recency-first prices, not adopted). Do not start a pricing round, a parser round or a data rebuild unless the owner asks for it. Judge any pricing change on the unit-line measure (`src/unit_line_accuracy.py`) and report the covered scope beside it. Fixes that leave every number identical (verified) are fine.
 9. **English only** in this repository: code, comments, documents, commit messages, the site. (Four files keep some Chinese program keys on purpose; the guard knows them. Do not translate those keys: they feed seeds and logs.)
 10. **Ask the owner before any outward-facing act:** creating an account, registering as a vendor, filing a public-information request, sending a message or e-mail, posting anywhere, paying for anything, creating a repository or a release, changing visibility. Pushing commits to this repository and redeploying the site are part of normal work once the checks below pass.
 11. **Ask before deleting** data, downloads, caches or reports. Prefer moving aside.
@@ -95,6 +95,7 @@ Check the setup with a known answer (`docs/HANDOFF.md`, "Known-answer check"):
 | Update the public site | `deploy/README.md`, section A (code only) or B (after a data rebuild) |
 | Rebuild the tables from documents | `bash src/rebuild_all.sh` on a checkout that has the corpus under `data/external/` and `data/txdot/` (`docs/DATA.md`). Paused: owner's call. |
 | Score a pricing change | `src/holdout_eval.py --decoy SEED --compare-switch NAME` (paired, forward); register first (`docs/METHOD.md`). Needs a working copy's full tables. Paused: owner's call. |
+| Accuracy on the unit-priced lines (the measure since 2026-11-22) | `.venv/bin/python src/unit_line_accuracy.py` (about 3 minutes; `--covered` gives the app's own scope; writes nothing). Needs a working copy's full tables. |
 | Refresh the README's accuracy tables | `ui/build_item_accuracy.py` and the steps in `docs/HANDOFF.md`, "After a data rebuild" |
 
 ## Documents
@@ -102,7 +103,7 @@ Check the setup with a known answer (`docs/HANDOFF.md`, "Known-answer check"):
 | File | Read it for |
 |---|---|
 | `docs/HANDOFF.md` | The state of the project at handoff, what is and is not in this repository, open obligations, known issues, the first tasks. **Start here.** |
-| `docs/HISTORY.md` | Everything that was tried, in order, with the numbers: the pricing rounds 1–20, the parser rounds, the data harvests, what was adopted and what was not, and why. |
+| `docs/HISTORY.md` | Everything that was tried, in order, with the numbers: the pricing rounds 1–21, the parser rounds, the data harvests, what was adopted and what was not, and why. |
 | `docs/METHOD.md` | How a price is computed, how accuracy is measured, the adoption rule, the mathematics, the glossary. |
 | `docs/DATA.md` | Where the data comes from, how to find a bid tabulation, how documents are cleaned. |
 | `deploy/README.md` | Building the package and updating the public site. |

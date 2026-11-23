@@ -2,7 +2,7 @@
 
 This file describes the method of the Texas public-works OPCC estimator: how a price is computed, why each step was chosen, how accuracy is measured, and the mathematics behind it. It is written for an engineer who takes the project over and must be able to change the code safely.
 
-- **State described.** Production as of 2026-11-21: parser .34b, after pricing round 18 and round 20 arm G. Algorithm work stopped after that round.
+- **State described.** Production as of 2026-11-22: parser .34b, after pricing round 18 and round 20 arm G. Round 21 (2026-11-22, on the owner's request) changed how accuracy is measured (section 4.1) and adopted no pricing change.
 - **Authority.** The code is the final authority on what production does. Where a report or a code comment disagrees with it, this file says what the code does. Section 2.13 lists the stale texts.
 - **Numbers.** Every number comes from the project's reports, its public README or the code, with what it was measured on. Fitted values are recomputed at every data rebuild. Those given here are of the 2026-11-21 build unless dated otherwise.
 - **"(model-computed)"** marks a figure that the project's own write-up derived from a textbook formula to explain a measured number. It is not a measurement.
@@ -458,6 +458,8 @@ Pure CMP breaks the floor: its P80 came in under on 22.0% of lettings. Its quali
 
 All ratios are to the letting's actual low bid. Under the coverage scope that is the low bid minus the low bidder's own amounts on the uncovered lines.
 
+**Since 2026-11-22 (round 21) the headline scope is the unit-priced lines** (`SCOPE_UNIT_LINES`, reported by `src/unit_line_accuracy.py`). Each back-test schedule leaves out its lump-sum lines (units LS, L.S., LUMP SUM, LOT and JOB, and mobilization in any unit) and its owner-set money. The actual is the low bidder's own amount on the remaining covered lines that the estimator priced; uncovered and unpriced lines are out of both sides. A letting needs at least 3 such lines. Centring, the P80 divisor and the guard (B80 included) are fitted on these records, forward in time. Why: the project's owner set lump sums aside as the engineer's call (mobilization by a share of the other items, temporary erosion control by site), so the model is judged on what it prices from bids. Production's own P50 and P80, which the web app shows, keep the covered scope. Every metric below is defined the same way in either scope; reports give both. Out-of-scope lines are 10.7% of the median municipal low bid and 8.1% of the median TxDOT one.
+
 | Metric | Exact definition | Role |
 |---|---|---|
 | P80 under rate | Share of lettings with P80 ÷ low bid below 1. | The floor: at most 20%. |
@@ -533,7 +535,7 @@ B and the arm are scored on the lettings that both can score. Lettings are resam
 
 ### 4.8 The adoption rule
 
-**History.** Rounds 1–4 required a significant gain in municipal mean abs log error, the floor, and an in-band share no more than 1 point below B's. From round 5 the in-band gate gave way to conditions (a)–(c) below. Round 11 added (d) and two scoring modes: *own* (the arm relearns its own P80 margin) and *B80* (it uses B's margin). Arms within 2.0 points of the lowest overshoot are tied; a tie prefers B80, then the simpler arm. Round 14 added a line track. Since 2026-11-21 the rule is "adoption rule v2" (`handoff/scratchpad/p50fix/ADOPTION_RULE_2026-11-21.md`).
+**History.** Rounds 1–4 required a significant gain in municipal mean abs log error, the floor, and an in-band share no more than 1 point below B's. From round 5 the in-band gate gave way to conditions (a)–(c) below. Round 11 added (d) and two scoring modes: *own* (the arm relearns its own P80 margin) and *B80* (it uses B's margin). Arms within 2.0 points of the lowest overshoot are tied; a tie prefers B80, then the simpler arm. Round 14 added a line track. Since 2026-11-21 the rule is "adoption rule v2" (`handoff/scratchpad/p50fix/ADOPTION_RULE_2026-11-21.md`). Since round 21 it is read on the unit-line measure.
 
 **Adoption rule v2.** The tool is a working aid for preparers, who look at unit prices and pick them. So more accurate line prices are worth installing on their own, as long as the totals do not get worse. A change goes live when it passes track T, or track U (or U+).
 
@@ -973,9 +975,18 @@ A threshold carries a unit. The quantity-band edges are numbers in the line's ow
 
 ## 6. Current accuracy and limits
 
-All figures are forward in time, on the 2026-11-21 build (README, "Where it stands"). Municipal figures use the covered scope. The discount uses each letting's actual number of bidders.
+All figures are forward in time, on the 2026-11-21 build (README, "Where it stands"). The discount uses each letting's actual number of bidders.
 
 ### 6.1 By market
+
+On the unit-line measure (section 4.1; the headline since 2026-11-22):
+
+| Unit-priced lines | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under | Lines: half within / within ±20% |
+|---|---|---|---|---|---|---|
+| **TxDOT** (DFW counties), 2023–26 | 801 | **16%** | 16% | 32% | **24% / 26% / 29%** | 30% / 37% |
+| **City / municipal** (DFW), 2024–26 | 227 | **21%** | 14% | 45% | **30% / 31% / 33%** | 41% / 30% |
+
+Exact values: municipal 13.66% under, 45.04% overshoot, 21.01% P50 error, mean |ln| 0.281; TxDOT 16.10%, 31.67%, 15.94%, 0.242. On the covered scope, which the app's P50 and P80 cover:
 
 | | Lettings | P50 median error | P80 under the low bid | Median overshoot | Overshoot at 70% / 75% / 80% not under |
 |---|---|---|---|---|---|

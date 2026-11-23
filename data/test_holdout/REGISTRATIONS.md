@@ -400,3 +400,12 @@ To publish the whole pipeline, content that named private test files left the co
 
 Older md5 values in this file refer to the same logic.
 
+
+## Round 21: a new measure, no pricing change (2026-11-22)
+
+Not a decision on the locked set (it was not opened): a record of what changed in the code and how a check is now read.
+
+- **The measure.** On the owner's request (2026-11-22), accuracy is measured on the unit-priced lines: lump sums (LS-type units and mobilization) and owner-set money are left out of each back-test schedule, and uncovered and unpriced lines are out of both sides (`SCOPE_UNIT_LINES`, `src/unit_line_accuracy.py`). The prospective checks above are reported on this measure and on the covered scope; each check's own rule is unchanged.
+- **Round 21's arms** (newest same-item prices first, comparables weighted to recent jobs, city history first; registered in handoff/scratchpad/p50fix/PREREGISTRATION_ROUND21.md md5 064557d8168301294786e8c9c7529033, and two addenda md5 0f43f65fa8c9713fe6f348811a71bd72 and f1f14e88a23445de068fe13222e196bc): none passed. Production pricing is unchanged.
+- **Round 11's candidate** (`round11_core_not2`, off) passed track U on the unit-line measure in round 21 as a reference arm (registered as report only, so not selected there). Its switch-on rule above is unchanged.
+- **md5 now:** `src/estimate_low_bid.py` 9e6aaeab854a582b1d103139ca6ef8ab (the measure added, off; the covered-scope forward pass is identical record for record on 2,252 lettings); `src/unit_line_accuracy.py` 5fa09fabf6e2ed1436c2826b6bbfc420 (new). Records: reports/p50_fix_round21.md; handoff/scratchpad/p50fix/round21/NOTES.txt.

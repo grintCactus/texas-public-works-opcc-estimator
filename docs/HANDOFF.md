@@ -1,12 +1,12 @@
 # Handoff
 
-Written 2026-11-21 for whoever maintains this project next. `AGENTS.md` holds the standing rules and the commands; this file says where the project stands, what is and is not in this repository, what is owed, and what to do first. The long records are in `docs/HISTORY.md` (what was tried), `docs/METHOD.md` (how it works) and `docs/DATA.md` (where the data comes from).
+Written 2026-11-21 for whoever maintains this project next; updated 2026-11-22 for round 21. `AGENTS.md` holds the standing rules and the commands; this file says where the project stands, what is and is not in this repository, what is owed, and what to do first. The long records are in `docs/HISTORY.md` (what was tried), `docs/METHOD.md` (how it works) and `docs/DATA.md` (where the data comes from).
 
 ## 1. Where the project stands
 
 - **Product.** A web app that helps an estimator build an OPCC for Texas public works: it reads a takeoff, shows the earlier public bids behind every line, estimates P50 (expected low bid) and P80 (a not-under OPCC), and exports an OPCC as Excel and PDF. The estimator stays in charge: the model's number is one input among the references.
 - **Public site.** https://129-146-109-44.sslip.io, in public mode (nothing stored, no AI reading).
-- **Model work is paused.** The project owner stopped algorithm optimization on 2026-11-21 at 18:23, after round 20. Nothing is running and no round is open. Start none unless the owner asks.
+- **Model work runs on the owner's request.** The project owner stopped algorithm optimization on 2026-11-21 at 18:23, after round 20. On 2026-11-22 the owner asked for round 21: accuracy is now measured on the unit-priced lines (lump sums and not-covered lines out of both sides), and pricing from the newest same-item prices was tested and not adopted (`docs/HISTORY.md`, round 21). Nothing is running and no round is open. Start none unless the owner asks.
 - **Production estimator.** `src/estimate_low_bid.py` with: line pricing from layered reference tables, the comparables blend (V2), the size fallback (F1), the removal identity (F2), T1 on TxDOT (C4 + D1), the coverage scope (specialty items "not covered"), the bidder-count clamp and the abandonment identity (round 18), forward calibration with the adaptive guard (aim 0.16, cap 0.20) and narrow carry. Parser version `.34b` (round 20 arm G).
 - **Accuracy, forward in time** (each letting priced from earlier lettings only):
 
@@ -16,6 +16,8 @@ Written 2026-11-21 for whoever maintains this project next. `AGENTS.md` holds th
 | Municipal engineers' own estimates | 140 | about 15% | 33% | n/a | 20 / 21 / 25% |
 | TxDOT (DFW counties), 2023–26 | 807 | 16% | 15% | 31% | 26 / 27 / 30% |
 | TxDOT engineers' own estimates | 451 | 21% | 14% | n/a | 19 / 22 / 23% |
+
+  The same build on the unit-line measure (the owner's measure since 2026-11-22; `src/unit_line_accuracy.py`): municipal 227 lettings, P50 error 21%, P80 under 14%, overshoot 45%, 30 / 31 / 33% at matched not-under; TxDOT 801 lettings, 16%, 16%, 32%, 24 / 26 / 29%. Production's own P50 / P80 (what the app shows) keep the covered scope of the table above.
 
   The goal: P80 below the actual low bid on at most 20% of lettings (met), and within that the smallest overshoot (13% is the aspiration; engineers reach about 25% at the same not-under rate; the project is at 34% for cities). The city gap is almost all in estimating the bidders' typical price per job, not in the step from the median bid to the low bid.
 - **Last deploy.** 2026-11-21 23:46, from a fresh clone at commit `ae9d0de` with data bundle `bundle-2026-11-21` (built 2026-11-21 20:08). See the deploy log at the end.
@@ -101,7 +103,10 @@ Also owed after any data rebuild: the leak guards must pass, the README's figure
 
 ## 5. Known issues and ideas, by area
 
-**Model (paused; listed so they are not rediscovered)**
+**Model (on the owner's request only; listed so they are not rediscovered)**
+
+- Round 21: the newest same-item price first helps TxDOT (P50 error −0.9 to −1.5 points) but not cities: city history is too thin (45% of city lines have a close match within 12 months). A TxDOT-only version would need its own registration and a guard for the open top quantity band (25,000 units and more).
+- On the unit-line measure, round 11's candidate (`round11_core_not2`, off) passed the unit-price track (line error −4.2%, under count 31 → 30). It still waits for its registered check on new lettings.
 
 - City lump sums (mobilization, traffic control, site preparation, SWPPP) are priced at about the same dollar amount on every job; bidders price them as a share of the job. Share pricing fixed the lines but not job totals (rounds 12 and 14): on small jobs it exposed unit-priced lines that run low. The two must be fixed together.
 - The largest city misses come from weakly matched main items on large jobs, and from specialty items (now "not covered").

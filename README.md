@@ -13,7 +13,7 @@ The focus is municipal work in the Dallas–Fort Worth area, especially creek er
 
 The model is trained **only on public bid tabulations**. Every number it reports was measured **forward in time**: each letting is priced using only lettings dated before it, the way the tool would actually be used.
 
-> **Status: work in progress.** The data pipeline, the evaluation framework, the confirmed pricing changes and the web app are in place. TxDOT accuracy is near engineer level; municipal accuracy is still short of the goal (see below). Model optimization is paused since 2026-11-21 (after round 20). Maintainers and coding agents start with [`AGENTS.md`](AGENTS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).
+> **Status: work in progress.** The data pipeline, the evaluation framework, the confirmed pricing changes and the web app are in place. TxDOT accuracy is near engineer level; municipal accuracy is still short of the goal (see below). Since 2026-11-22 accuracy is measured on the unit-priced lines: lump sums and not-covered lines are left out of both sides (round 21). Further model work runs only when the owner asks. Maintainers and coding agents start with [`AGENTS.md`](AGENTS.md) and [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ---
 
@@ -78,9 +78,25 @@ The estimate is meant to be used as an OPCC, where underestimating is the costly
 2. **Score:** within that floor, P80 should overshoot the low bid **as little as possible** (13% is the aspiration).
 3. **Yardstick:** at the same not-under rate, the overshoot is compared with engineers' own estimates. Engineer estimates are never an input.
 
-## Where it stands (2026-11-21)
+## Where it stands (2026-11-22)
 
 All figures are forward in time: each letting is priced from lettings dated before it, and the model had not seen the letting.
+
+**The measure, since 2026-11-22: the unit-priced lines.** Lump-sum lines (mobilization, traffic control, erosion control and every other LS line) and owner-set money are left out of both the estimate and the low bid, and so are the not-covered lines and the few lines the model could not price. On a typical city job these lines are about 11% of the low bid. The engineer sets lump sums by convention (mobilization, for example, as a share of the other items), so the model is judged on what it prices from bids. Centring and the P80 margin are fitted on the same scope, forward in time. `python src/unit_line_accuracy.py` reproduces these figures from a working copy.
+
+| Unit-priced lines | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under | Lines: half within / within ±20% |
+|---|---|---|---|---|---|---|
+| **TxDOT** (DFW counties), 2023–26 | 801 | **16%** | 16% | 32% | **24% / 26% / 29%** | 30% / 37% |
+| **City / municipal** (DFW), 2024–26 | 227 | **21%** | 14% | 45% | **30% / 31% / 33%** | 41% / 30% |
+
+Leaving the lump sums out narrows the spread of city estimates (mean |ln(P50 ÷ low)| 0.304 → 0.281) but barely moves the headline figures: the unit-priced lines carry nearly all of the error, and on small jobs high lump sums had partly offset low unit prices. Exact values: municipal 13.66% under, 45.04% overshoot, 21.01% P50 error; TxDOT 16.10%, 31.67%, 15.94%.
+
+**Round 21 (2026-11-22): the newest price of the same item first.** Estimators take the newest price of the same item, use older jobs only when nothing recent exists, and move those by a factor. Fourteen variants of that rule were registered and scored against production on this measure. None was adopted.
+- *TxDOT:* the newest-price rules lowered the P50 error by 0.9–1.5 points (90% intervals below zero) and the under rate by up to 2.0 points. The median overshoot did not fall significantly, and the largest-quantity lines (25,000 units and more) moved away from the bids in dollars.
+- *Cities:* no gain. Only 55% of city lines have a close match in the history, and 45% one within the last 12 months (TxDOT: 95% and 87%), so the newest price is often one or two bids; the under count rose by 1–6 jobs. Reading city history first (round 10's municipal cells) made city unit prices 2.0% more accurate in dollars (interval −3.5% to −0.8%) but added two unders.
+- Round 11's pending candidate (municipal cells plus three line fixes, off until its check on new jobs) passed the unit-price track on this measure: line error −4.2% (interval −7.3% to −1.6%), under count 31 → 30, totals unchanged. It stays off until its registered check on the first 40 city jobs bid after 2026-11-20.
+
+**All covered lines, lump sums included** (what the web app's P50 and P80 cover; the measure until 2026-11-21):
 
 | | Lettings | P50 median error | P80 under the low bid | Median overshoot (P80 ≥ low) | Overshoot at 70% / 75% / 80% not-under |
 |---|---|---|---|---|---|
