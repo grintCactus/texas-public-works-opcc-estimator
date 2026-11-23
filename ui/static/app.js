@@ -3805,13 +3805,19 @@ function referencesView(r) {
   }
   const rep = r.reproduced || {};
   const cell = r.cell || {};
-  const what = { tok: 'similarly worded items', band: 'this kind of item at this size and quantity',
-    fam: 'this kind of item' }[r.kind] || 'this kind of item';
+  // rounds 22-29: a line priced from the same item (or a closely similar one), maybe blended
+  const blended = r.kind === 'close' && /blended \(in log terms\)/.test(r.derivation || '');
+  const what = r.kind === 'close'
+    ? (String(r.tier || '').startsWith('same item') ? 'the same item' : 'a closely similar item')
+    : ({ tok: 'similarly worded items', band: 'this kind of item at this size and quantity',
+      fam: 'this kind of item' }[r.kind] || 'this kind of item');
   box.appendChild(el('div', { class: 'deriv', text: 'Our price ' + rate(r.p50_unit_price) + '/' + r.unit
     + ' (in the expected low bid) starts from the median bid on ' + (cell.lettings || '?')
     + ' earlier public project' + (cell.lettings === 1 ? '' : 's') + ' with ' + what
     + (cell.years ? ' (' + cell.years + ')' : '') + ': ' + rate(r.market_unit_price) + '/' + r.unit
-    + (r.to_year ? ' in ' + r.to_year + ' dollars' : '') + ', then less the competition discount.' }));
+    + (r.to_year ? ' in ' + r.to_year + ' dollars' : '')
+    + (blended ? ', blended with the usual price because few projects bid it' : '')
+    + ', then less the competition discount.' }));
   if (r.warning) box.appendChild(notice('caution', null, r.warning));
   box.appendChild(el('div', { class: 'muted-note repro ' + (rep.price_match && rep.rows_match ? 'ok' : 'bad'),
     text: (rep.price_match && rep.rows_match)
@@ -3822,9 +3828,13 @@ function referencesView(r) {
     el('div', { class: 'howbody' }, [
       el('div', { text: r.derivation }),
       el('div', { style: 'margin-top:4px', text: (rep.price_match && rep.rows_match)
-        ? 'The median of these lettings\u2019 median bids is the estimator\u2019s cell price '
-          + money(rep.published_cell_price, 2) + ', and with the factors above it gives exactly '
-          + rate(rep.trace_price) + '/' + r.unit + '.'
+        ? (r.kind === 'close'
+          ? 'These lettings\u2019 median bids, each escalated from its own year, have a median of '
+            + money(rep.cell_price_from_rows, 2) + (blended ? '; blended as described above, ' : '; ')
+            + 'that gives exactly ' + rate(rep.trace_price) + '/' + r.unit + '.'
+          : 'The median of these lettings\u2019 median bids is the estimator\u2019s cell price '
+            + money(rep.published_cell_price, 2) + ', and with the factors above it gives exactly '
+            + rate(rep.trace_price) + '/' + r.unit + '.')
         : 'Cell ' + money(rep.published_cell_price, 2) + ' vs ' + money(rep.cell_price_from_rows, 2)
           + ' from the rows; price ' + rate(rep.price) + ' vs ' + rate(rep.trace_price) + '.' }),
     ]),
