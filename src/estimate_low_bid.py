@@ -557,6 +557,15 @@ CLOSE_FIRST_SETTINGS = {"jmin": 0.8, "min_cell_n": 1, "other_bands": True}
 FALLBACK_CLOSE_SETTINGS = {"jmin": 0.6, "min_cell_n": 1, "other_bands": True}
 CLOSE_FIRST = dict(CLOSE_FIRST_SETTINGS)
 FALLBACK_CLOSE = dict(FALLBACK_CLOSE_SETTINGS)
+# Round 29 (2026-11-22): on a CITY line, a CLOSE_FIRST / FALLBACK_CLOSE price on
+# n < n_thin earlier lettings becomes exp(w ln p_close + (1 - w) ln p_classic),
+# w = n / (n + k), p_classic = the line's price from the tiers with the close
+# rules off (the loose word match, the band or the family cell).  TxDOT lines
+# are left alone: their same-item history is deep, and round 28 found the
+# blend made them worse.  Measured on the unit-priced city lines against FB6:
+# mean capped |ln| 0.4914 -> 0.4824, dollar error -5.5%.
+BLEND_THIN_SETTINGS = {"n_thin": 5, "k": 1.0, "markets": ("municipal",)}
+BLEND_THIN = dict(BLEND_THIN_SETTINGS)
 # ROUND 21 (2026-11-22): the project's owner asked for accuracy to be measured
 # without the lump-sum and the not-covered lines: lump sums such as
 # mobilization and temporary erosion control are set by the engineer by
@@ -720,7 +729,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
                  clamp_high_bidders=True, round16_c=False,
                  round16_c_b80=False,
                  round18_x1=False, round18_x1_b80=False,
-                 close_first=True, fallback_close=True):
+                 close_first=True, fallback_close=True, blend_thin=True):
     """Run a block under another combination of the switches; the defaults
     are production's.
     coverage_scope=False: the full-total scope before 2026-11-20 (every line
@@ -760,7 +769,8 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
     old17 = (item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY,
              g["P80_FROM_B"])
     old18 = g["CLAMP_ABOVE_TOP_BIN"]
-    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"])
+    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
+    g["BLEND_THIN"] = dict(BLEND_THIN_SETTINGS) if blend_thin else None
     g["CLOSE_FIRST"] = dict(CLOSE_FIRST_SETTINGS) if close_first else None
     g["FALLBACK_CLOSE"] = (dict(FALLBACK_CLOSE_SETTINGS) if fallback_close
                            else None)
@@ -807,7 +817,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY, \
             g["P80_FROM_B"] = old17
         g["CLAMP_ABOVE_TOP_BIN"] = old18
-        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"] = old22
+        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
 
 
 class SizeCells:
@@ -1422,8 +1432,9 @@ def production_b():
     old = tuple(g[n] for n in B_RULE_SWITCHES)
     old_e = cmp_mod.MUNI_REMOVAL_IDENTITY
     old_ab = (item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY)
-    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"])
+    old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
     g["CLOSE_FIRST"] = g["FALLBACK_CLOSE"] = None   # rounds 22-24
+    g["BLEND_THIN"] = None                          # round 29
     for n in B_RULE_SWITCHES:
         g[n] = False
     cmp_mod.MUNI_REMOVAL_IDENTITY = False
@@ -1435,7 +1446,7 @@ def production_b():
             g[n] = v
         cmp_mod.MUNI_REMOVAL_IDENTITY = old_e
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY = old_ab
-        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"] = old22
+        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
 
 
 class GuardPath:
@@ -1888,6 +1899,38 @@ def escalation(tab, from_year, to_year, market):
                                         if not k.startswith("_"))}
 
 
+def _blend_thin(cf, tab, family, unit, quantity, size_bucket, to_year, market,
+                description, size_in):
+    """Round 29 (BLEND_THIN): blend a thin close price (cf, in place) with the
+    price the tiers give the line with the close rules off."""
+    n = cf["out"].get("n_projects") or 0
+    if n >= BLEND_THIN.get("n_thin", 5):
+        return
+    mks = BLEND_THIN.get("markets")
+    if mks and (market or "").strip().lower() not in mks:
+        return
+    g = globals()
+    old = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
+    g["CLOSE_FIRST"] = g["FALLBACK_CLOSE"] = g["BLEND_THIN"] = None
+    try:
+        cls = item_market_price(tab, family, unit, quantity, size_bucket,
+                                to_year, market, description, size_in)
+    finally:
+        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old
+    pc = cls.get("price")
+    p0 = cf["out"].get("price")
+    if not pc or pc <= 0 or not p0 or p0 <= 0:
+        return
+    k = BLEND_THIN.get("k", 1.0)
+    w = n / (n + k)
+    cf["out"]["price"] = math.exp(w * math.log(p0) + (1 - w) * math.log(pc))
+    cf["out"]["blend"] = {"w_close": w, "close_price": p0, "classic_price": pc,
+                           "classic_key": cls.get("price_key"),
+                           "classic_n": cls.get("n_projects")}
+    cf["why"] += "; blended with the %s price (weight %.2f)" % (
+        cls.get("price_key"), 1 - w)
+
+
 def _close_beta(tab, market):
     """Rounds 22-24: the comparables' within-item quantity slope for a market."""
     pools = getattr(tab, "comparables", None) or {}
@@ -2013,6 +2056,9 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
             if CLOSE_FIRST:                      # rounds 22-23: the same item
                 cf = _close_first(tab, t, unit, qb0, quantity, to_year,
                                   market)
+                if cf is not None and BLEND_THIN:   # round 29
+                    _blend_thin(cf, tab, family, unit, quantity, size_bucket,
+                                to_year, market, description, size_in)
                 if cf is not None:
                     out.update(cf["out"])
                     out["why"].append(cf["why"])
@@ -2098,6 +2144,9 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
             cf = _close_first(tab, t_fb, unit, qb0, quantity, to_year, market,
                               cfg=FALLBACK_CLOSE, tag="token_near",
                               label="similar item")
+            if cf is not None and BLEND_THIN:       # round 29
+                _blend_thin(cf, tab, family, unit, quantity, size_bucket,
+                            to_year, market, description, size_in)
             if cf is not None:
                 out.update(cf["out"])
                 out["why"].append(cf["why"])
@@ -5740,12 +5789,13 @@ def _selftest():
         (False,) * 4)
 
     # 38. rounds 22-24: production values; production_b and pricing_rule
-    chk("38 production: CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS on",
-        (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS),
-        (CLOSE_FIRST_SETTINGS, FALLBACK_CLOSE_SETTINGS, True))
+    chk("38 production: CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS, BLEND_THIN on",
+        (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS, BLEND_THIN),
+        (CLOSE_FIRST_SETTINGS, FALLBACK_CLOSE_SETTINGS, True,
+         BLEND_THIN_SETTINGS))
     with production_b():
-        pb38 = (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS)
-    chk("38 production_b clears all three", pb38, (None, None, False))
+        pb38 = (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS, BLEND_THIN)
+    chk("38 production_b clears all four", pb38, (None, None, False, None))
     with pricing_rule(close_first=False, fallback_close=False,
                       muni_cells=False):
         off38 = (CLOSE_FIRST, FALLBACK_CLOSE, MUNI_CELLS)

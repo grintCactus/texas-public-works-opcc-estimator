@@ -418,3 +418,11 @@ Not on GitHub (the owner keeps every change local). Adoption rule v3 (unit price
 - **Verification:** the installed code reproduces FB6 on 2,213 lettings and 110,281 line prices (unit-line scope); self-tests pass; 233 UI tests pass; calibration rewritten (estimator_calibration.csv 5c50823d, estimator_t1_txdot.csv 793ed666).
 - **md5 now:** `src/estimate_low_bid.py` 3bc4ad96f0dbb69bcf43440b8407920b; `src/holdout_eval.py` 246f6225e848dbe8fa9d66b231dc10da; `ui/engine_production.py` 63d5c67d8b7fc7d70f7bf06425f6ee4f. Backups: handoff/scratchpad/src_backup_2026-11-22_pre_round22_install/.
 - **Switch-off rule:** on the first 40 scorable DFW municipal lettings dated after 2026-11-20 (and 100 TxDOT lettings for the TxDOT side), score production and production with the three switches off, forward, paired, on the unit-line scope. Switch them off if the P80 under rate is above 20%, or the mean capped line error is not below the switches-off run's.
+
+## Round 29: the thin-price blend on city lines, switched on in this working copy (2026-11-22 20:25)
+
+Registered in handoff/scratchpad/p50fix/PREREGISTRATION_ROUND29.md after round 28 (post hoc in the market: the blend made TxDOT lines worse there). Chosen arm BK1M: `BLEND_THIN` {n_thin 5, k 1, markets municipal} on top of rounds 22–24. City lines (unit-line scope, against rounds 22–24): mean capped line |ln| 0.4914 → 0.4824 (90% interval −0.0128 to −0.0054), median line |ln| 0.3286 → 0.3209, dollar error −5.5%; TxDOT identical.
+
+- **Verification:** the installed code reproduces BK1M on 2,213 lettings and 110,281 line prices; self-tests and 233 UI tests pass; calibration rewritten (estimator_calibration.csv c39de27c).
+- **md5 now:** `ui/engine_production.py` 500d5b676083c729ffe2b0ecb205fa52; `src/estimate_low_bid.py` in the commit that adds this section. Backups: handoff/scratchpad/src_backup_2026-11-22_pre_round29_install/.
+- **Switch-off rule:** as rounds 22–24 above, with `blend_thin` among the switches compared.

@@ -72,18 +72,18 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 
 #: The forward accuracy quoted in the result's context line: the app's own
 #: (covered) scope, lump sums included, municipal 2024-26 and TxDOT 2023-26
-#: (bidder count as bid). Since 2026-11-22 (rounds 22-24, local) from
+#: (bidder count as bid). Since 2026-11-22 (rounds 22-29, local) from
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
 #: code's forward run. Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26",
-                  "lettings": 235, "p50_median_error": 0.206,
-                  "p80_under": 0.140, "median_overshoot": 0.471,
-                  "as_of": "2026-11-22 (rounds 22-24, local)"},
+                  "lettings": 235, "p50_median_error": 0.207,
+                  "p80_under": 0.140, "median_overshoot": 0.439,
+                  "as_of": "2026-11-22 (rounds 22-29, local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26",
               "lettings": 807, "p50_median_error": 0.150,
               "p80_under": 0.135, "median_overshoot": 0.297,
-              "as_of": "2026-11-22 (rounds 22-24, local)"},
+              "as_of": "2026-11-22 (rounds 22-29, local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -92,7 +92,7 @@ MARKET_ACCURACY = {
 #: MARKET_ACCURACY (handoff/scratchpad/p50fix/round22/install/acc_for_ui.py);
 #: regenerate it with MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7149], [0.85, 0.634], [0.9, 0.5617], [0.95, 0.4766], [1.0, 0.3787], [1.05, 0.3234], [1.1, 0.2766], [1.15, 0.2255], [1.2, 0.2085], [1.25, 0.1872], [1.3, 0.1489], [1.35, 0.1191], [1.4, 0.0979], [1.45, 0.0851], [1.5, 0.0766], [1.55, 0.0681], [1.6, 0.0638], [1.65, 0.0553], [1.7, 0.0511], [1.75, 0.0468], [1.8, 0.0426], [1.85, 0.0426], [1.9, 0.0426], [1.95, 0.0426], [2.0, 0.0383]],
+    "municipal": [[0.8, 0.7106], [0.85, 0.6468], [0.9, 0.5872], [0.95, 0.4766], [1.0, 0.3915], [1.05, 0.3191], [1.1, 0.2681], [1.15, 0.2255], [1.2, 0.2], [1.25, 0.1702], [1.3, 0.1404], [1.35, 0.1191], [1.4, 0.0979], [1.45, 0.0894], [1.5, 0.0766], [1.55, 0.0681], [1.6, 0.0596], [1.65, 0.0596], [1.7, 0.0511], [1.75, 0.0511], [1.8, 0.0511], [1.85, 0.0511], [1.9, 0.0468], [1.95, 0.0426], [2.0, 0.0383]],
     "txdot": [[0.8, 0.8005], [0.85, 0.7373], [0.9, 0.6667], [0.95, 0.5762], [1.0, 0.5019], [1.05, 0.4102], [1.1, 0.3172], [1.15, 0.2392], [1.2, 0.1908], [1.25, 0.1351], [1.3, 0.1053], [1.35, 0.0843], [1.4, 0.0669], [1.45, 0.0533], [1.5, 0.0421], [1.55, 0.0359], [1.6, 0.0297], [1.65, 0.0211], [1.7, 0.0173], [1.75, 0.0136], [1.8, 0.0099], [1.85, 0.0099], [1.9, 0.0099], [1.95, 0.0099], [2.0, 0.0099]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -2144,10 +2144,14 @@ class ProductionEngine:
             basis = "Priced from the same item in earlier projects%s" % ev
             if pk.endswith("other_band"):
                 basis += " · other quantities, adjusted for quantity"
+            if t.get("blend"):
+                basis += " · few projects, so blended with the usual price"
         elif pk in ("token_near", "token_near_other_band"):
             basis = "Priced from closely similar items%s" % ev
             if pk.endswith("other_band"):
                 basis += " · other quantities, adjusted for quantity"
+            if t.get("blend"):
+                basis += " · few projects, so blended with the usual price"
         elif pk == "token_jaccard":
             basis = "Priced from similarly worded items%s" % ev
             if t.get("token_exact_rule"):
@@ -2983,7 +2987,17 @@ class ProductionEngine:
                     ents.append(e)
         price = statistics.median(vals) if vals else None
         tp = t.get("price")
-        ok_price = bool(tp and price and abs(price - tp) <= 1e-9 * abs(tp))
+        bl = t.get("blend")                     # round 29: a thin city price
+        close_price = price
+        if bl and price:
+            ok_close = abs(price - bl["close_price"]) <= 1e-9 * abs(price)
+            w = bl["w_close"]
+            price = math.exp(w * math.log(price) +
+                             (1 - w) * math.log(bl["classic_price"]))
+        else:
+            ok_close = True
+        ok_price = bool(tp and price and ok_close and
+                        abs(price - tp) <= 1e-9 * abs(tp))
         n_let = len({e["key"] for e in ents})
         years = sorted(int(float(e["year"])) for e in ents
                        if str(e["year"]).replace(".", "", 1).isdigit())
@@ -3003,6 +3017,25 @@ class ProductionEngine:
                 ("; from other quantity bands, each scaled by (this quantity / "
                  "its quantity) ^ %.2f, within x0.5 to x2" % beta) if qadj else "",
                 money(tp or 0), unit, tail))
+        if bl:
+            derivation = derivation.replace(
+                "%s/%s = the median" % (money(tp or 0), unit),
+                "%s/%s = %.0f%% of %s/%s, the median" % (
+                    money(tp or 0), unit, 100 * bl["w_close"],
+                    money(close_price or 0), unit), 1).replace(
+                " = %s/%s at market level" % (money(tp or 0), unit),
+                ", blended (in log terms) with %.0f%% of the usual price, %s/%s "
+                "(%s), because few projects bid the same item = %s/%s at market "
+                "level" % (100 * (1 - bl["w_close"]), money(bl["classic_price"]),
+                           unit, {"token_jaccard": "from similarly worded items",
+                                  "family+unit+size+band": "from this item type at "
+                                  "this size and quantity",
+                                  "family+unit+size": "the typical price of this "
+                                  "item type",
+                                  "f1_nearest_size": "from the nearest size of this "
+                                  "item"}.get(bl.get("classic_key") or "",
+                                              "from the usual tables"),
+                           money(tp or 0), unit), 1)
         warning = None
         if (it.get("family") or "") in ("other", "needs_review", ""):
             warning = ("Generic match: this line falls in a catch-all "
@@ -3037,8 +3070,8 @@ class ProductionEngine:
                           "n_projects": _f(t.get("n_projects")),
                           "usable": t.get("usable"), "years": span},
                     reproduced={"published_cell_price": None,
-                                "cell_price_from_rows": price,
-                                "rows_match": ok_price,
+                                "cell_price_from_rows": close_price,
+                                "rows_match": ok_close and ok_price,
                                 "price": price, "trace_price": tp,
                                 "price_match": ok_price},
                     market_unit_price=tp, p50_unit_price=p50_unit,
