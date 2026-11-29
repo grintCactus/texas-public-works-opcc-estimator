@@ -1310,3 +1310,25 @@ Registered 2026-11-29T01:23:38Z before this variant's forecasts. The owner reque
 - Freeze forecasts before revealing outcomes. Score on the same six municipal originals already inspected. At each percentile, compute the two project subtotals only on identical eligible original base rows for the actual original base low bidder. Hold any incomplete project and do not shrink its denominator to fit available predictions. Compare signed and absolute unit errors separately on exactly paired verified physical rates, state the denominator and report project coverage. The unit percentiles target historical project-median unit prices. Sums of those line percentiles have no automatic project-level coverage guarantee. Keep the published baseline unless the registered adoption rule is met with sufficient evidence.
 
 Implementation choices fixed at 2026-11-29T01:28:56Z before scoring this variant: require exact opening dates, compatible work descriptions, sizes and materials, and quantities within a factor of four. Rank by wording, recency, quantity proximity and owner, with a stable tie-break. For year adjustment, compare the same specification, unit and quantity band in consecutive years; require at least two distinct projects in each year or disclose a neutral fallback. Use the nearest-rank residual percentile. Avoid dividing by zero.
+
+### Reproduce a unit-only estimate
+
+Use the same takeoff JSON shown above. These commands build individual observations, issue the estimates with their supporting evidence, and optionally replay a set of source-verified bid tabs.
+
+```sh
+python -m src.unit_observations data/clean/master_panel.csv reports/unit-observations
+python -m src.unit_only_estimator reports/unit-observations request.json --output unit-estimate.json
+python -m src.unit_only_evaluate reports/unit-observations verified-cases.json reports/unit-replay.json
+```
+
+The public panel used here contained 845,830 rows. The independent observation builder retained 26,816 municipal pay positions from 777 projects and 100,215 TxDOT positions from 2,334 projects. The 3,111 project keys had zero matches against the locked source register. A reference's date precision, matching conditions and availability at the target date further limit what can be used for an individual estimate.
+
+### Retrospective result and decision
+
+The six previously inspected city and county bid tabs contained 402 original positions. Removing 37 outside-scope positions left 365 comparable physical unit prices. The two-year rule produced 94 unit prices (25.8 percent) and held 271. Eighty of the 94 priced positions came from Williamson County. All six projects had at least one missing eligible rate. No complete project pair qualified, so measured project error and P80 project coverage are unavailable.
+
+On the same 94 printed positions, median absolute unit error against the original base low bidder was 31.47 percent for published P50 and 52.64 percent for unit-only P50. P70 was 47.00 and 84.49 percent respectively; P80 was 54.08 and 126.20 percent. Every model coefficient for this candidate was calculated without the contractors' overall totals. These results do not establish the cause of the old estimator's errors. The candidate estimates historical median contractor rates, while the scoring target is a particular contractor's unit bid. Retain the published model for the live site.
+
+For Williamson County's channel excavation, the three project median rates were $55.75, $50.35 and $33.00 per CY. There were insufficient matched observations to calculate an annual index, so every time factor was 1.00. P50 was $50.35/CY. The 70th percentile of prior unit-price ratios across 57 eligible projects was 1.415929, giving P70 of $71.29/CY. The original base low bidder quoted $24.00/CY. This item illustrates the different quantities being compared. It does not establish the cause of error on other projects.
+
+For comparison, the earlier eligible-basket experiment still inferred factors from project subtotals. Its audited replay had four complete project pairs with 59 items. Published versus scoped-subtotal P50 unit error was 63.80 versus 67.19 percent and P50 project error was 79.95 versus 96.11 percent. Both P80 estimates covered four of four projects. These four-project metrics and the 94-position unit-only comparison have different denominators. No locked-set outcome entered either experiment.
