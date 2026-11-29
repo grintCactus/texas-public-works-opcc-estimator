@@ -1,12 +1,12 @@
 {
  "about": "The public data bundle this checkout uses. Read by deploy/tools/fetch_bundle.py; written by deploy/tools/release_bundle.py.",
- "tag": "bundle-2026-11-21",
- "asset": "opcc-public-bundle-2026-11-21.tar.gz",
- "url": "https://github.com/grintCactus/texas-public-works-opcc-estimator/releases/download/bundle-2026-11-21/opcc-public-bundle-2026-11-21.tar.gz",
- "sha256": "74f059f1e3e77fc0be8b460ade67dfe79cf5b7b7f46bdbac452e66f4ef3fb208",
- "bytes": 20560866,
- "built": "2026-11-21 20:08:28 PST",
+ "tag": "bundle-2026-11-29",
+ "asset": "opcc-public-bundle-2026-11-29.tar.gz",
+ "url": "https://github.com/grintCactus/texas-public-works-opcc-estimator/releases/download/bundle-2026-11-29/opcc-public-bundle-2026-11-29.tar.gz",
+ "sha256": "9453a6ff49c96b129e20814942ebf206f9025ee9c5617ff1bee93138e6a36f96",
+ "bytes": 20560257,
+ "built": "2026-11-29 06:00:06 CST",
  "parser_version": "2026-11-21.34b-r20b-families",
- "tables": 18,
- "unpacked_bytes": 353127044
+ "tables": 21,
+ "unpacked_bytes": 353126221
 }
