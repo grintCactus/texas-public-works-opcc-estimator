@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 
-from src.eligible_corpus import bid_scope_reason, exclusion_reason
+from src.eligible_corpus import bid_scope_reason, exclusion_reason, printed_unit_label
 from src.opcc_accuracy import QUANTILES, UNKNOWN_UNITS, _metrics, money
 
 
@@ -48,7 +48,7 @@ def index_rows(rows):
 
 
 def normalized(unit):
-    return str(unit or "").strip().upper()
+    return printed_unit_label(unit)
 
 
 def official_result(case, schedule):

@@ -91,11 +91,17 @@ def _normalized_text(value):
     return " ".join(str("" if value is None else value).strip().lower().split())
 
 
+def printed_unit_label(value):
+    """Remove a terminal period only from a recognized physical payment symbol."""
+    unit = str(value or "").strip().upper()
+    if unit.endswith(".") and unit[:-1] in PHYSICAL_ABBREVIATIONS:
+        return unit[:-1]
+    return unit
+
+
 def _canonical_unit(v):
     # Keep measurement scale: MG and GAL, SF and SY, etc. never collapse.
-    if not v:
-        return ""
-    unit = str(v).strip().upper()
+    unit = printed_unit_label(v)
     if unit in UNKNOWN:
         return ""
     if re.fullmatch(r"[A-Z][A-Z0-9]{0,7}", unit) and unit in STANDARD_UNITS:
@@ -110,6 +116,7 @@ STANDARD_UNITS = set("EA LF VF SF SY CF CY TON LB GAL MG AC STA MO DAY HR WK MI 
                      "CYC PAIR DOZ SET CS ACFT ACREFT SQ IN FT2 FT3 M M2 M3 KG KL "
                      "RLM LM GM SM CM BAG BDL BOX CASE PKG BTL FTG CFH MHR MH "
                      "TRIP LOAD UNIT DOL ALLOW JOB LOT PCT".split())
+PHYSICAL_ABBREVIATIONS = STANDARD_UNITS - NONPHYSICAL
 UNIT_ALIASES = {
     "EACH": "EA", "VLF": "VF", "VERTICAL FOOT": "VF", "VERTICAL FEET": "VF",
     "FOOT": "LF", "FEET": "LF", "FT": "LF", "LINEAR FOOT": "LF", "LINEAR FEET": "LF",
@@ -224,17 +231,17 @@ def exclusion_reason(row):
                 for field in ("status", "pricing_status", "coverage_status", "coverage_class")}
     decision = (_normalized_text(row.get("pricing_mode")) == "engineer"
                 and _normalized_text(row.get("family_src")) == "user" and family == "other")
+    canonical = _canonical_unit(unit)
     if (statuses & (EXCLUDED_STATUS | UNCOVERED_CLASSES) or decision
             or any(_normalized_text(row.get(k)) in TRUE for k in
                    ("is_alternate", "not_covered", "uncovered", "is_uncovered", "new_item", "owner_fixed"))
             or _normalized_text(row.get("covered")) in FALSE
-            or coverage.is_uncovered(row.get("desc_norm") or desc, family, unit)):
+            or coverage.is_uncovered(row.get("desc_norm") or desc, family, canonical or unit)):
         return "outside_model"
     if str(unit or "").strip().upper() in CASH_UNITS or ADMIN_FEE.fullmatch(desc):
         return "nonbid_fee"
     if family == "contingency" or MONEY_LINE.search(desc):
         return "specified_allowance"
-    canonical = _canonical_unit(unit)
     raw = row.get("unit_raw")
     if ("unit_raw" in row and not _canonical_unit(raw)) or not canonical:
         return "unknown_payment_unit"

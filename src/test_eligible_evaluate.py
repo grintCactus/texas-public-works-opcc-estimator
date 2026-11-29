@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from src import eligible_corpus
-from src.eligible_evaluate import evaluate, predict_case, summarize
+from src.eligible_evaluate import evaluate, predict_case, source_cell_error, summarize
 from src.test_eligible_corpus import fixture_rows, write_panel
 
 
@@ -39,6 +39,14 @@ def evaluate_example(case):
 
 
 class TestEvaluation(unittest.TestCase):
+    def test_verified_original_cell_accepts_only_same_payment_scale(self):
+        item = dict(unit_raw="Ea.", quantity=3)
+        quote = dict(unit="EA", quantity=3, unit_price=2, extension=6)
+        self.assertIsNone(source_cell_error(item, quote))
+        self.assertEqual(source_cell_error(item, dict(quote, unit="LF.")), "original_unit_missing_or_differs")
+        self.assertEqual(source_cell_error(item, dict(quote, unit="100 EA")), "original_unit_missing_or_differs")
+        self.assertEqual(source_cell_error(item, dict(quote, quantity=1)), "original_quantity_missing_or_differs")
+
     def test_official_bidder_controls_even_if_scoped_ranking_changes(self):
         c = example()
         out = evaluate_example(c)

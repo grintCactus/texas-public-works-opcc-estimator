@@ -10,6 +10,22 @@ from .test_eligible_corpus import fixture_rows, write_panel
 
 
 class UnitObservationsTest(unittest.TestCase):
+    def test_quartile_uses_one_vote_per_contractor_on_this_position(self):
+        first, *rest = fixture_rows()
+        for prices, expected in (([0], "0"), ([0, 20], "5"), ([4, 6, 14], "5"),
+                                  ([4, 8, 14, 19], "7"), ([0, 3, 14, 17, 25], "3")):
+            with self.subTest(prices=prices), TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                rows = [dict(first, bidder=f"Builder {i}", unit_price=p)
+                        for i, p in enumerate(prices)]
+                excluded = dict(first, item_no="excluded", unit="LS", unit_raw="LS", unit_price=999999)
+                write_panel(rows + [dict(rows[0]), excluded], directory / "input.csv")
+                observations.build(directory / "input.csv", directory / "out", with_quartile=True)
+                with (directory / "out" / "unit_quote_observations.csv").open() as f:
+                    quote, = csv.DictReader(f)
+                self.assertEqual(quote["q25_unit_price"], expected)
+                self.assertEqual(int(quote["n_bidders"]), len(prices))
+
     def run_case(self, rows):
         with TemporaryDirectory() as temp:
             folder=Path(temp)

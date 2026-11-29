@@ -39,6 +39,21 @@ def write_panel(rows, path):
 
 
 class TestEligible(unittest.TestCase):
+    def test_printed_unit_abbreviations_preserve_payment_scale_and_scope(self):
+        for printed in ("Ea.", "Sta.", "Ac.", "Mo.", "Lf."):
+            with self.subTest(printed=printed):
+                item = dict(description="Construction work", unit=printed,
+                            unit_raw=printed, quantity=3)
+                self.assertEqual(corpus._canonical_unit(printed), printed[:-1].upper())
+                self.assertTrue(corpus.eligible_item(item))
+        item = dict(description="Construction work", unit="Ea.", quantity=3)
+        self.assertEqual(corpus.exclusion_reason(dict(item, unit_raw="LF.")), "unit_conflict")
+        for raw in ("100 LF.", "EA/LF.", "EA..", "XYZ."):
+            self.assertEqual(corpus.exclusion_reason(dict(item, unit_raw=raw)), "unknown_payment_unit")
+        self.assertEqual(corpus.exclusion_reason(dict(item, unit_raw="L.S.")), "lump_sum")
+        equipment = dict(item, description="Furnish 250 hp vertical turbine pumps", family="pipe")
+        self.assertEqual(corpus.exclusion_reason(equipment), "outside_model")
+
     def build(self, rows, base):
         panel = base / "input.csv"
         write_panel(rows,panel)

@@ -152,7 +152,7 @@ def _scan(panel, db, counts, known_holds):
         return reader.fieldnames
 
 
-def _position(records):
+def _position(records, with_quartile=False):
     metadata, signature = None, None
     quotes = {}
     reasons = set()
@@ -176,14 +176,23 @@ def _position(records):
         return None, sorted(reasons)
     if not quotes:
         return None, ["no_usable_contractor_quotes"]
-    return dict(metadata,n_bidders=len(quotes),median_unit_price=format(median(quotes.values()),"f")), []
+    prices = sorted(quotes.values())
+    result = dict(metadata, n_bidders=len(prices), median_unit_price=format(median(prices), "f"))
+    if with_quartile:
+        left, remainder = divmod(len(prices) - 1, 4)
+        quartile = prices[left]
+        if remainder:
+            quartile += (prices[left + 1] - prices[left]) * remainder / 4
+        result["q25_unit_price"] = format(quartile, "f")
+    return result, []
 
 
-def build(panel_path, out_dir):
+def build(panel_path, out_dir, *, with_quartile=False):
     """Build a disk-backed, deterministic public unit quote archive."""
     directory = Path(out_dir)
     directory.mkdir(parents=True,exist_ok=True)
-    data_file, audit_file = "unit_observations.csv", "quality.json"
+    data_file = "unit_quote_observations.csv" if with_quartile else "unit_observations.csv"
+    audit_file = "quality.json"
     if any((directory/name).exists() for name in (data_file,audit_file)):
         raise FileExistsError("A unit observation archive already exists; use a new output directory")
     ignored, held, markets = Counter(), Counter(), Counter()
@@ -197,11 +206,12 @@ def build(panel_path, out_dir):
             fields = _scan(panel_path,db,ignored,source_holds)
             db.execute("CREATE INDEX by_pos ON positions(project,pos)")
             with (work/data_file).open("w",encoding="utf-8",newline="") as out:
-                output = csv.DictWriter(out, fieldnames=FIELDS)
+                output_fields = FIELDS + ("q25_unit_price",) if with_quartile else FIELDS
+                output = csv.DictWriter(out, fieldnames=output_fields)
                 output.writeheader()
                 cursor=db.execute("SELECT project,pos,firm,reason,metadata,rate FROM positions ORDER BY project,pos")
                 for (project,number), rows in groupby(cursor,lambda r:(r[0],r[1])):
-                    m, reasons = _position(rows)
+                    m, reasons = _position(rows, with_quartile)
                     if reasons:
                         held.update(reasons)
                         continue
@@ -229,6 +239,8 @@ if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("panel")
     cli.add_argument("out_dir")
+    cli.add_argument("--with-quartile", action="store_true",
+                     help="Also calculate the lower quartile from distinct bidders on the same pay position.")
     args=cli.parse_args()
-    summary=build(args.panel,args.out_dir)
+    summary=build(args.panel, args.out_dir, with_quartile=args.with_quartile)
     print(json.dumps({k:summary[k] for k in ("unit_observations","distinct_projects","contractor_unit_votes","observations_by_market")}))
