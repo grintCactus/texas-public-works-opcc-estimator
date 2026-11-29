@@ -52,12 +52,30 @@ def git(*args, binary=False):
     return r.stdout if binary else r.stdout.decode("utf-8", "replace")
 
 
+def git_common_dir(root):
+    """The repository's own git directory. In a linked worktree `.git` is a
+    file and the private files sit in the common git directory, so a path
+    under root/.git would silently find nothing."""
+    g = os.path.join(root, ".git")
+    if os.path.isdir(g):
+        return g
+    try:
+        out = subprocess.run(["git", "-C", root, "rev-parse", "--git-common-dir"],
+                             capture_output=True, text=True).stdout.strip()
+    except Exception:
+        return g
+    if not out:
+        return g
+    return out if os.path.isabs(out) else os.path.normpath(os.path.join(root, out))
+
+
 def private_patterns(root):
     pats = []
-    p = os.path.join(root, ".git", "company_patterns.txt")
+    gd = git_common_dir(root)
+    p = os.path.join(gd, "company_patterns.txt")
     if os.path.exists(p):
         pats += [l.strip() for l in open(p, encoding="utf-8") if l.strip()]
-    p = os.path.join(root, ".git", "scan_private.json")
+    p = os.path.join(gd, "scan_private.json")
     if os.path.exists(p):
         cfg = json.load(open(p, encoding="utf-8"))
         for k in ("employer", "personal"):
