@@ -32,12 +32,31 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PATTERNS_FILE = os.path.join(REPO, ".git", "company_patterns.txt")
-PRIVATE_FILE = os.path.join(REPO, ".git", "scan_private.json")
+
+def git_common_dir(root):
+    """The repository's own git directory. In a linked worktree `.git` is a
+    file and the private files sit in the common git directory, so a path
+    under root/.git would silently find nothing."""
+    g = os.path.join(root, ".git")
+    if os.path.isdir(g):
+        return g
+    try:
+        out = subprocess.run(["git", "-C", root, "rev-parse", "--git-common-dir"],
+                             capture_output=True, text=True).stdout.strip()
+    except Exception:
+        return g
+    if not out:
+        return g
+    return out if os.path.isabs(out) else os.path.normpath(os.path.join(root, out))
+
+
+PATTERNS_FILE = os.path.join(git_common_dir(REPO), "company_patterns.txt")
+PRIVATE_FILE = os.path.join(git_common_dir(REPO), "scan_private.json")
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
