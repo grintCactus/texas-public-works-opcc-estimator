@@ -1743,6 +1743,45 @@ class Http(unittest.TestCase):
         st, _, _ = self._req("/api/nothing-here")
         self.assertEqual(st, 404)
 
+    def test_every_reply_carries_the_build_stamp(self):
+        # the reload notice: the page compares this with the stamp it loaded
+        # with (owner, 2026-11-29)
+        for path in ("/", "/app.js", "/api/status", "/api/nothing-here"):
+            with self.subTest(path=path):
+                st, h, out = self._req(path)
+                self.assertEqual(h["X-App-Build"], app.BUILD)
+        st, h, out = self._req("/api/status")
+        self.assertEqual(json.loads(out)["build"], app.BUILD)
+
+
+# ===========================================================================
+class ReloadNotice(unittest.TestCase):
+    """A tab left open across an update is told to reload (owner,
+    2026-11-29: an old page asked for fewer of "your prices")."""
+
+    def test_stamp_is_short_hex_and_follows_the_code(self):
+        self.assertRegex(app.BUILD, r"^[0-9a-f]{12}$")
+        self.assertEqual(app._build_stamp(), app.BUILD)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.js"), "w") as fh:
+                fh.write("one")
+            with mock.patch.object(app, "STATIC_DIR", d):
+                a = app._build_stamp()
+                with open(os.path.join(d, "app.js"), "w") as fh:
+                    fh.write("two")
+                b = app._build_stamp()
+                self.assertEqual(app._build_stamp(), b)
+            self.assertNotEqual(a, b)
+
+    def test_page_reads_the_stamp_and_offers_a_reload(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        self.assertIn("noteBuild(r.headers.get('X-App-Build'))", js)
+        self.assertIn("function showReloadBar()", js)
+        self.assertIn("window.location.reload()", js)
+        self.assertIn("'visibilitychange'", js)
+        css = open(os.path.join(HERE, "static", "style.css"), encoding="utf-8").read()
+        self.assertIn(".reload-bar", css)
+
 
 # ===========================================================================
 class Matching(unittest.TestCase):

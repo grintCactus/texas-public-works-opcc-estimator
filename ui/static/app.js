@@ -30,6 +30,8 @@ const S = {
   parse: null,
   options: null,
   status: null,
+  build: null,        // the server's build stamp when this page loaded
+  buildStale: false,  // the server was updated since (the reload notice)
   result: null,       // last /api/estimate response
   resultReq: null,    // the request that produced it
   market: 'municipal',
@@ -145,6 +147,7 @@ function parseNum(s) {
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
+  noteBuild(r.headers.get('X-App-Build'));
   const ct = r.headers.get('content-type') || '';
   if (!r.ok) {
     let msg = r.status + ' ' + r.statusText;
@@ -167,6 +170,41 @@ async function api(path, opts) {
   }
   return ct.includes('json') ? r.json() : r.text();
 }
+
+// The reload notice (the owner, 2026-11-29: a tab left open across an update
+// kept the old page, which asked for fewer of "your prices" than the new one).
+// Every server reply carries the server's build stamp (X-App-Build); the
+// first one this page sees is its own. When a later reply carries another,
+// the page and the server no longer match: say so, once, with a reload button.
+function noteBuild(b) {
+  if (!b) return;
+  if (!S.build) { S.build = b; return; }
+  if (b !== S.build && !S.buildStale) {
+    S.buildStale = true;
+    showReloadBar();
+  }
+}
+
+function showReloadBar() {
+  if ($('#reload-bar')) return;
+  const bar = el('div', { id: 'reload-bar', class: 'reload-bar', role: 'alert' }, [
+    el('span', { text: 'This page is out of date: the estimator was updated after you opened it. '
+      + 'Reload the page, then read your takeoff again (nothing entered on this page is kept).' }),
+    el('button', { type: 'button', class: 'btn primary sm', text: 'Reload now',
+      onclick: () => window.location.reload() }),
+  ]);
+  document.body.insertBefore(bar, document.body.firstChild);
+}
+
+// A tab coming back into view checks the server once (at most once a minute),
+// so the notice is up before the next takeoff is read.
+let lastBuildCheck = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || S.buildStale) return;
+  if (Date.now() - lastBuildCheck < 60000) return;
+  lastBuildCheck = Date.now();
+  api('/api/status').catch(() => {});
+});
 
 const postJSON = (path, body) => api(path, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },

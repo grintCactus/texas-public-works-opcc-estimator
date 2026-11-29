@@ -82,6 +82,7 @@ it directly and also through a real socket.
 from __future__ import annotations
 
 import email.parser
+import hashlib
 import email.policy
 import json
 import logging
@@ -115,6 +116,34 @@ STATIC_DIR = os.path.join(_HERE, "static")
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 MAX_JSON_BYTES = 16 * 1024 * 1024
 VERSION = "2.0.0"
+
+
+def _build_stamp() -> str:
+    """A short fingerprint of the page and the server code (every file under
+    ui/static, ui/*.py, ui/ingest/*.py and src/*.py, by name and content). It
+    changes with any update of either. Every response carries it
+    (X-App-Build) and /api/status reports it; a page compares it with the one
+    it was loaded with and asks for a reload when they differ, so that a tab
+    left open across an update does not run the old page against the new
+    server."""
+    h = hashlib.sha256()
+    roots = ((STATIC_DIR, None), (_HERE, ".py"),
+             (os.path.join(_HERE, "ingest"), ".py"),
+             (os.path.join(os.path.dirname(_HERE), "src"), ".py"))
+    for top, ext in roots:
+        if not os.path.isdir(top):
+            continue
+        for name in sorted(os.listdir(top)):
+            full = os.path.join(top, name)
+            if not os.path.isfile(full) or (ext and not name.endswith(ext)):
+                continue
+            h.update(os.path.relpath(full, os.path.dirname(_HERE)).encode())
+            with open(full, "rb") as fh:
+                h.update(hashlib.sha256(fh.read()).digest())
+    return h.hexdigest()[:12]
+
+
+BUILD = _build_stamp()
 
 ENGINE = ep.ProductionEngine()
 #: The estimator's own classification corrections (ui/.local/, local only).
@@ -292,6 +321,7 @@ def r_status(req):
     out = {
         "ready": bool(st["state"]["ready"]),
         "version": VERSION,
+        "build": BUILD,
         "engine": st["state"],
         "estimator": st["info"].get("estimator"),
         "references": st["references"],
@@ -1121,6 +1151,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header(k, v)
         for k, v in extra.items():
             self.send_header(k, v)
+        if "X-App-Build" not in extra:
+            self.send_header("X-App-Build", BUILD)    # the reload notice
         self.end_headers()
         if data:
             self.wfile.write(data)
