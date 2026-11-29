@@ -77,19 +77,19 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: (lump sums, not-covered lines and owner-set money out of both sides),
 #: municipal 2024-26 and TxDOT 2023-26 (bidder count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
-#: code's forward run (round30/fwd/fwd_E_all.json, reproduced by the install).
+#: code's forward run (round30/fwd31/fwd_TT_A.json, reproduced by the install).
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 227, "p50_median_error": 0.206,
-                  "p80_under": 0.128, "median_overshoot": 0.460,
-                  "as_of": "2026-11-29 (round 30, local)"},
+                  "lettings": 227, "p50_median_error": 0.185,
+                  "p80_under": 0.159, "median_overshoot": 0.451,
+                  "as_of": "2026-11-29 (rounds 30-31, local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 801, "p50_median_error": 0.145,
               "p80_under": 0.135, "median_overshoot": 0.309,
-              "as_of": "2026-11-29 (round 30, local)"},
+              "as_of": "2026-11-29 (rounds 30-31, local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -98,7 +98,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7137], [0.85, 0.6211], [0.9, 0.5374], [0.95, 0.4493], [1.0, 0.3789], [1.05, 0.3172], [1.1, 0.2643], [1.15, 0.2159], [1.2, 0.1894], [1.25, 0.1586], [1.3, 0.1278], [1.35, 0.1101], [1.4, 0.0925], [1.45, 0.0793], [1.5, 0.0793], [1.55, 0.0749], [1.6, 0.0617], [1.65, 0.0617], [1.7, 0.0617], [1.75, 0.0573], [1.8, 0.0529], [1.85, 0.0441], [1.9, 0.0352], [1.95, 0.0308], [2.0, 0.0264]],
+    "municipal": [[0.8, 0.7533], [0.85, 0.6608], [0.9, 0.5639], [0.95, 0.4978], [1.0, 0.3921], [1.05, 0.3436], [1.1, 0.2863], [1.15, 0.2379], [1.2, 0.2026], [1.25, 0.1718], [1.3, 0.1498], [1.35, 0.1366], [1.4, 0.0969], [1.45, 0.0881], [1.5, 0.0837], [1.55, 0.0793], [1.6, 0.0705], [1.65, 0.0617], [1.7, 0.0617], [1.75, 0.0617], [1.8, 0.0617], [1.85, 0.0573], [1.9, 0.0529], [1.95, 0.0352], [2.0, 0.0264]],
     "txdot": [[0.8, 0.804], [0.85, 0.7328], [0.9, 0.6542], [0.95, 0.5705], [1.0, 0.4919], [1.05, 0.4082], [1.1, 0.3196], [1.15, 0.2247], [1.2, 0.176], [1.25, 0.1323], [1.3, 0.1036], [1.35, 0.0824], [1.4, 0.0624], [1.45, 0.0537], [1.5, 0.04], [1.55, 0.0275], [1.6, 0.0237], [1.65, 0.0225], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.01], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
 }
 for _mk, _c in UNDER_CURVE.items():

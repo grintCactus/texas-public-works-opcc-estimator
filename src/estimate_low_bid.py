@@ -601,6 +601,12 @@ RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
 #   index  the escalation index arms: eligible rows only
 #   refs   the reference cells (and F1's size cells): eligible rows only
 # Production before round 30: none of them.
+# ROUND 31 (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND31.md): TIER_FACTORS,
+# a forward-fitted factor on each pricing tier's line prices (TierFactors).
+TIER_FACTORS_SETTINGS = {"level": "letting", "tiers": "all",
+                         "markets": ("municipal",), "k": 5.0}
+TIER_FACTORS = dict(TIER_FACTORS_SETTINGS)   # ON since round 31 (TT_A, local)
+TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
 DISC_ELIGIBLE_FILE = "competition_discount_eligible.csv"   # written by calibrate_forward
@@ -792,7 +798,8 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
                  clamp_high_bidders=True, round16_c=False,
                  round16_c_b80=False,
                  round18_x1=False, round18_x1_b80=False,
-                 close_first=True, fallback_close=True, blend_thin=True):
+                 close_first=True, fallback_close=True, blend_thin=True,
+                 tier_factors=True):
     """Run a block under another combination of the switches; the defaults
     are production's.
     coverage_scope=False: the full-total scope before 2026-11-20 (every line
@@ -833,6 +840,8 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
              g["P80_FROM_B"])
     old18 = g["CLAMP_ABOVE_TOP_BIN"]
     old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
+    old31 = g["TIER_FACTORS"]
+    g["TIER_FACTORS"] = dict(TIER_FACTORS_SETTINGS) if tier_factors else None
     g["BLEND_THIN"] = dict(BLEND_THIN_SETTINGS) if blend_thin else None
     g["CLOSE_FIRST"] = dict(CLOSE_FIRST_SETTINGS) if close_first else None
     g["FALLBACK_CLOSE"] = (dict(FALLBACK_CLOSE_SETTINGS) if fallback_close
@@ -881,6 +890,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
             g["P80_FROM_B"] = old17
         g["CLAMP_ABOVE_TOP_BIN"] = old18
         g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
+        g["TIER_FACTORS"] = old31
 
 
 class SizeCells:
@@ -1498,6 +1508,8 @@ def production_b():
     old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
     g["CLOSE_FIRST"] = g["FALLBACK_CLOSE"] = None   # rounds 22-24
     g["BLEND_THIN"] = None                          # round 29
+    old31 = g["TIER_FACTORS"]
+    g["TIER_FACTORS"] = None                        # round 31
     for n in B_RULE_SWITCHES:
         g[n] = False
     cmp_mod.MUNI_REMOVAL_IDENTITY = False
@@ -1510,6 +1522,7 @@ def production_b():
         cmp_mod.MUNI_REMOVAL_IDENTITY = old_e
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY = old_ab
         g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
+        g["TIER_FACTORS"] = old31
 
 
 class GuardPath:
@@ -1809,6 +1822,14 @@ class Tables:
             self.ref_m = _MuniMap(cm["fam"], None, MUNI_CELLS_NMIN, "fam", {})
         # low confidence: the earlier low bidders' share per class (display only)
         self.lowconf = LowConfShare(pool, avail) if LOWCONF else None
+        # round 31: the tier factors at today's data (calibrate_forward wrote them)
+        self.tier_factors = None
+        if TIER_FACTORS:
+            tf_ = TierFactors().load(os.path.join(CLEAN, TIER_FILE))
+            if tf_ is None:
+                self.notes.append("%s absent: no tier factors (run "
+                                  "calibrate_forward(write=True))" % TIER_FILE)
+            self.tier_factors = tf_
         # rounds 22-24: the same item first reads every token cell's earlier
         # lettings (no date cut: the published token table has none either)
         self.tok_kind = self.tok_inv_all = None
@@ -2714,6 +2735,42 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 if t.get("price") and q > 0:
                     total += t["price"] * q
 
+    tf_cfg = TIER_FACTORS if (TIER_FACTORS and market in
+                              TIER_FACTORS.get("markets", ())) else None
+    tf_scale = None
+    if tf_cfg is not None and getattr(tab, "tier_factors", None) is not None:
+        D_tf = ((target or {}).get("date") or getattr(tab, "D", None)
+                or _dt.date.today().isoformat())
+        g_tf = tab.tier_factors.at(D_tf, market, tf_cfg.get("k", 5.0))
+        want = tf_cfg.get("tiers", "all")
+        num_ = den_ = 0.0
+        for it, t in zip(items, trace):
+            if t.get("fixed_amount") or t.get("uncovered") or not t.get("price"):
+                continue
+            q_ = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+            if q_ <= 0:
+                continue
+            tr_ = tier_of(t.get("price_key"))
+            lg = g_tf.get(tr_, 0.0) if (want == "all" or tr_ in want) else 0.0
+            a_ = t["price"] * q_
+            num_ += a_ * math.exp(lg)
+            den_ += a_
+            if tf_cfg.get("level") == "line" and lg:
+                t["price_before_tier_factor"] = t["price"]
+                t["price"] *= math.exp(lg)
+                t["tier_factor"] = math.exp(lg)
+        if tf_cfg.get("level") == "line":
+            total = 0.0
+            for it, t in zip(items, trace):
+                if t.get("fixed_amount"):
+                    continue
+                q_ = t.get("quantity_effective") or (
+                    _f(it.get("quantity"), 0.0) or 0.0)
+                if t.get("price") and q_ > 0:
+                    total += t["price"] * q_
+        elif den_ > 0:
+            tf_scale = num_ / den_
+
     out = {"market_total": total, "fixed_total": fixed_total,
            "n_fixed": n_fixed, "n_items": len(items), "priced": priced,
            "unpriced": unpriced, "trace": trace, "expected_low": None,
@@ -2838,6 +2895,9 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
     # V2: the P50 bid part is the geometric mean of the comparables price
     # and the line-priced bid part; owner-set money still goes on last.
     out["bid_part_lines"] = total * d["f"]
+    if tf_scale is not None:                 # round 31, letting level
+        out["bid_part_lines"] *= tf_scale
+        out["tier_factor_scale"] = tf_scale
     out["bid_part"] = out["bid_part_lines"]
     if n_unc:                  # coverage: the uncovered lines stay out of V2
         keep = [i for i, t in enumerate(trace) if not t.get("uncovered")]
@@ -3941,6 +4001,82 @@ class _ForwardDiscount:
         return pooled, muni
 
 
+def tier_of(price_key):
+    """Round 31: the pricing tier of a line's price key."""
+    pk = price_key or ""
+    if pk.startswith("token_close"):
+        return "close"
+    if pk.startswith("token_near"):
+        return "near"
+    if pk.startswith("token"):
+        return "tok"
+    if "band" in pk:
+        return "band"
+    if pk.startswith("family"):
+        return "fam"
+    if "size" in pk:
+        return "size"
+    return "other"
+
+
+class TierFactors:
+    """Round 31 (TIER_FACTORS): per market, the running sums of each tier's
+    letting-weighted ln(median bid / ours), fed in date order by the pass;
+    at(D, market) reads the lettings dated strictly before D."""
+
+    def __init__(self):
+        self.pending = []            # (date, market, tier, weight, x)
+        self.sums = {}               # market -> [W_t, S_t dicts, W, S]
+        self.upto = None
+        self.final = None            # loaded from a file (a NEW schedule)
+
+    def note(self, D, market, obs):
+        for t, w, x in obs:
+            self.pending.append((D, market, t, w, x))
+
+    def _advance(self, D):
+        keep = []
+        for o in self.pending:
+            if o[0] < D:
+                st = self.sums.setdefault(o[1], [{}, {}, 0.0, 0.0])
+                st[0][o[2]] = st[0].get(o[2], 0.0) + o[3]
+                st[1][o[2]] = st[1].get(o[2], 0.0) + o[3] * o[4]
+                st[2] += o[3]
+                st[3] += o[3] * o[4]
+            else:
+                keep.append(o)
+        self.pending = keep
+
+    def write(self, path, markets, k):
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            wr = csv.writer(f)
+            wr.writerow(["market", "tier", "ln_factor", "factor", "k"])
+            for mk in markets:
+                for t, lg in sorted(self.at(NEVER, mk, k).items()):
+                    wr.writerow([mk, t, repr(lg), repr(math.exp(lg)), k])
+
+    def load(self, path):
+        self.final = {}
+        if not os.path.exists(path):
+            self.final = None
+            return None
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                self.final.setdefault(r["market"], {})[r["tier"]] = float(
+                    r["ln_factor"])
+        return self
+
+    def at(self, D, market, k):
+        if self.final is not None:
+            return self.final.get(market, {})
+        self._advance(D)
+        st = self.sums.get(market)
+        if not st or st[2] <= 0:
+            return {}
+        m = st[3] / st[2]
+        return {t: (st[1][t] + k * m) / (st[0][t] + k) - m for t in st[0]}
+
+
 class _ForwardDiscountE(_ForwardDiscount):
     """Round 30 (ELIGIBLE_FITS "disc"): the two discount tables refitted the
     same way (_ForwardDiscount._fit) on the price pool's lettings, from the
@@ -4270,6 +4406,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     t1 = T1State(pool, avail) if TXDOT_C4D1 else None
     kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
     lch = LowConfShare(pool, avail) if LOWCONF else None   # low confidence (display)
+    tfs = TierFactors() if TIER_FACTORS else None          # round 31
     if fitted is not None:
         if cells_m is None:
             # the leak guards check MC's cells even while MUNI_CELLS is off
@@ -4295,7 +4432,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         d["bt"][b] += q * u
         k = (fam, un, sz, qty_shape.band_of(q), dn)
         d["prices"][k].append(u)
-        if RECORD_LINES:                       # round 21: every bidder's amount
+        if RECORD_LINES or TIER_FACTORS:       # round 21: every bidder's amount
             ba_ = d.setdefault("bamt_all", {}).setdefault(
                 k, collections.defaultdict(float))
             ba_[b] += q * u
@@ -4370,6 +4507,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                         cells["size"], pools, t1,
                                         muni_kinds=kinds_m)
             ft.lowconf = lch
+            ft.tier_factors = tfs                # round 31
             ft.tok_kind = kinds["tok"]          # rounds 22-24: _close_first
             ft.tok_inv_all = cells.get("tok_inv_all")
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
@@ -4421,6 +4559,31 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                statistics.median(d["bt"].values()))
         trips[mk].append((D, bp, fixed, cv["actual_low"]))
         trips["all"].append((D, bp, fixed, cv["actual_low"]))
+        if tfs is not None:
+            # round 31: this letting's eligible priced lines, ln(median bid /
+            # ours) by tier, weighted by their share of our amount (ours
+            # before any tier factor)
+            agg_ = collections.OrderedDict()
+            for k_, it_, t_ in zip(keys, items, r["trace"]):
+                if t_.get("uncovered") or t_.get("fixed_amount") or k_ not in ck:
+                    continue
+                q_ = t_.get("quantity_effective") or (
+                    _f(it_.get("quantity"), 0.0) or 0.0)
+                p_ = t_.get("price_before_tier_factor") or t_.get("price")
+                if not p_ or q_ <= 0:
+                    continue
+                a_ = agg_.setdefault(k_, [0.0, collections.Counter()])
+                a_[0] += p_ * q_
+                a_[1][tier_of(t_.get("price_key"))] += 1
+            ba_ = d.get("bamt_all") or {}
+            obs_, tot_ = [], sum(v[0] for v in agg_.values())
+            for k_, (ours_, tc_) in agg_.items():
+                v_ = [x for x in (ba_.get(k_) or {}).values() if x > 0]
+                if ours_ <= 0 or len(v_) < 2 or tot_ <= 0:
+                    continue
+                obs_.append((tc_.most_common(1)[0][0], ours_ / tot_,
+                             math.log(statistics.median(v_) / ours_)))
+            tfs.note(D, mk, obs_)
         if per_letting is not None:
             cm = r.get("comparables") or {}
             rec = {"project_key": pk, "market": mk, "date": D,
@@ -4533,6 +4696,9 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         forward_scores(per_letting, b_records=b_pl)
     if write and t1 is not None:
         t1.write(os.path.join(CLEAN, T1_FILE))
+    if write and tfs is not None:            # round 31: a NEW schedule's factors
+        tfs.write(os.path.join(CLEAN, TIER_FILE), TIER_FACTORS["markets"],
+                  TIER_FACTORS.get("k", 5.0))
     if write and "disc" in ELIGIBLE_FITS:
         # round 30: the discount tables a NEW schedule reads (Tables)
         pooled_, muni_ = fdisc.at(NEVER)
@@ -6112,6 +6278,20 @@ def _selftest():
     chk("39 production reads eligible lines only",
         (ELIGIBLE_FITS == frozenset(ELIGIBLE_PARTS), FACE_VALUE_FIXED),
         (True, True))
+
+    # 40. round 31: TierFactors -- strictly earlier dates only, shrink toward
+    #     the all-tier mean, relative factors; the letting-level scale
+    tf40 = TierFactors()
+    tf40.note("2024-01-01", "municipal", [("fam", 0.5, -1.0), ("close", 0.5, 0.0)])
+    tf40.note("2024-02-01", "municipal", [("fam", 1.0, -2.0)])
+    g40a = tf40.at("2024-01-01", "municipal", 0.0)
+    g40b = tf40.at("2024-02-01", "municipal", 0.0)
+    chk("40 tier factors: nothing before the first date; relative to the "
+        "all-tier mean", (g40a, round(g40b["fam"], 6), round(g40b["close"], 6)),
+        ({}, -0.5, 0.5))
+    chk("40 tier factors: on in production (letting level, municipal)",
+        (TIER_FACTORS["level"], tuple(TIER_FACTORS["markets"])),
+        ("letting", ("municipal",)))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok
