@@ -166,6 +166,17 @@ header.topbar {
 
 main { flex: 1; padding: 14px 16px 30px; max-width: 1680px; width: 100%; margin: 0 auto; }
 
+/* ------------------------------------------------------------ reload notice */
+
+/* shown when the server was updated after this page was opened */
+.reload-bar {
+  position: sticky; top: 0; z-index: 60;
+  display: flex; gap: 10px 16px; align-items: center; justify-content: center; flex-wrap: wrap;
+  padding: 8px 16px; color: var(--warn-ink);
+  background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--bg);   /* opaque in both themes */
+  border-bottom: 1px solid var(--warn-line); font-size: 13px; font-weight: 600;
+}
+
 /* ------------------------------------------------------------ status bar */
 
 /* one plain line (how recent the prices are) and the theme toggle; the

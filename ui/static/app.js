@@ -30,6 +30,8 @@ const S = {
   parse: null,
   options: null,
   status: null,
+  build: null,        // the server's build stamp when this page loaded
+  buildStale: false,  // the server was updated since (the reload notice)
   result: null,       // last /api/estimate response
   resultReq: null,    // the request that produced it
   market: 'municipal',
@@ -145,6 +147,7 @@ function parseNum(s) {
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
+  noteBuild(r.headers.get('X-App-Build'));
   const ct = r.headers.get('content-type') || '';
   if (!r.ok) {
     let msg = r.status + ' ' + r.statusText;
@@ -167,6 +170,41 @@ async function api(path, opts) {
   }
   return ct.includes('json') ? r.json() : r.text();
 }
+
+// The reload notice (the owner, 2026-11-29: a tab left open across an update
+// kept the old page, which asked for fewer of "your prices" than the new one).
+// Every server reply carries the server's build stamp (X-App-Build); the
+// first one this page sees is its own. When a later reply carries another,
+// the page and the server no longer match: say so, once, with a reload button.
+function noteBuild(b) {
+  if (!b) return;
+  if (!S.build) { S.build = b; return; }
+  if (b !== S.build && !S.buildStale) {
+    S.buildStale = true;
+    showReloadBar();
+  }
+}
+
+function showReloadBar() {
+  if ($('#reload-bar')) return;
+  const bar = el('div', { id: 'reload-bar', class: 'reload-bar', role: 'alert' }, [
+    el('span', { text: 'This page is out of date: the estimator was updated after you opened it. '
+      + 'Reload the page, then read your takeoff again (nothing entered on this page is kept).' }),
+    el('button', { type: 'button', class: 'btn primary sm', text: 'Reload now',
+      onclick: () => window.location.reload() }),
+  ]);
+  document.body.insertBefore(bar, document.body.firstChild);
+}
+
+// A tab coming back into view checks the server once (at most once a minute),
+// so the notice is up before the next takeoff is read.
+let lastBuildCheck = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || S.buildStale) return;
+  if (Date.now() - lastBuildCheck < 60000) return;
+  lastBuildCheck = Date.now();
+  api('/api/status').catch(() => {});
+});
 
 const postJSON = (path, body) => api(path, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2832,9 +2870,11 @@ function setBasis(b) {
   for (const w of Object.values(S.ws.lines)) {
     if (w.src === 'history' && !w.pickedHistory) {
       Object.assign(w, { src: '', src_label: '', src_date: '', raw: null, your_unit: null, history_price: null });
-    } else if (['model_p50', 'model_p70', 'model_p80'].includes(w.src)) {
-      w.src = 'model';
+    } else if (w.src === 'model_p80') {
+      w.src = 'model';                 // P80 is no longer a worksheet choice
     }
+    // a line pinned to a model (model_p50, model_p70) keeps it: the user
+    // chose that model for that line
   }
   S.ws.basis = b;
   for (const card of document.querySelectorAll('#r-headline [data-basis]')) {
@@ -2884,6 +2924,15 @@ function wsLine(l) {
     // the engineer sets it: no default price of yours (the model's price
     // stays a quick pick)
     w.your_unit = null; w.raw = null; w.src_label = engineerInputLabel(l);
+  } else if (w.src === 'model_p50' || w.src === 'model_p70') {
+    // pinned to one model: that model's price on the current estimate
+    const basis = w.src.slice(6);
+    w.raw = l.status === 'priced' ? modelUnit(l, basis) : null;
+    if (isNum(w.raw)) {
+      w.src_label = basis.toUpperCase() + ' model unit price for this project: ' + historyRate(w.raw);
+    } else {
+      w.src = ''; w.src_label = ''; w.your_unit = null;
+    }
   } else if (worksheetBasis() === 'history' && (!w.src || (w.src === 'history' && !w.pickedHistory))) {
     const hp = historyPrice(l);
     if (isNum(recentUnit(l))) {
@@ -3055,8 +3104,10 @@ function wsPicks(l) {
       short: 'Identical item ' + String(ident.date).slice(0, 7) + ' \u00b7 ' + rate(v),
       note: 'used ' + tagOf(ident) + ' average bid (identical item)' });
   }
-  const modelBases = worksheetBasis() === 'history' ? ['p50', 'p70'] : [worksheetBasis()];
-  for (const basis of modelBases) {
+  // Both models on every line, whatever the selection above (owner,
+  // 2026-11-29: with P70 chosen for the worksheet, a line can still take the
+  // P50 model, and the reverse)
+  for (const basis of ['p50', 'p70']) {
     const price = modelUnit(l, basis);
     if (!isNum(price)) continue;
     const label = basis.toUpperCase() + ' model';
@@ -3100,6 +3151,20 @@ function wsPicks(l) {
       + ' (' + pk.date + ') low ' + rate(pk.low_esc) + ' (' + yr + ')', note: 'used ' + tag + ' low bid',
       short: who + ' low \u00b7 ' + rate(pk.low_esc) });
   });
+  // in the price, but bid on or after the bid date (a past bid date; owner,
+  // 2026-11-29: a priced line showed no reference at all): last, marked
+  ((x && x.later) || []).forEach((pk, i) => {
+    const who = (pk.owner || 'Past job') + ' ' + String(pk.date).slice(0, 7);
+    const mark = ' · on or after your bid date';
+    if (isNum(pk.median_esc)) out.push({ v: 'later' + i + 'm', price: pk.median_esc, date: pk.date,
+      label: pk.project + ' (' + pk.date + ') median ' + rate(pk.median_esc) + ' (bid on or after your bid date)',
+      note: 'used ' + tagOf(pk) + ' median bid (bid on or after the bid date)',
+      short: who + ' median \u00b7 ' + rate(pk.median_esc) + mark });
+    if (isNum(pk.mean_esc)) out.push({ v: 'later' + i + 'a', price: pk.mean_esc, date: pk.date,
+      label: pk.project + ' (' + pk.date + ') average ' + rate(pk.mean_esc) + ' (bid on or after your bid date)',
+      note: 'used ' + tagOf(pk) + ' average bid (bid on or after the bid date)',
+      short: who + ' avg \u00b7 ' + rate(pk.mean_esc) + mark });
+  });
   return out;
 }
 
@@ -3140,11 +3205,12 @@ function wsSource(l, w) {
   if (w.src === 'you') return [w.src_label === 'Takeoff assumption' ? 'Your price (Pricing inputs)' : 'Your price', ''];
   if (w.src === 'history') return [historySource(w.history_price), historyDate(w.history_price)];
   if (!w.src) return [engineerInput(l) || yourPriceResult(l) ? 'Your price needed' : '', ''];
-  if (w.src === 'model') {
-    if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + modelLabel() + ' price', w.src_date || ''];
+  if (w.src === 'model' || w.src === 'model_p50' || w.src === 'model_p70') {
+    const lab = w.src === 'model' ? modelLabel() : w.src.slice(6).toUpperCase();
+    if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + lab + ' price', w.src_date || ''];
     const pk = ((x && x.picks) || []).slice(0, 3).map(p => p.owner + ' ' + String(p.date).slice(0, 4) + ' avg '
       + rate(isNum(p.mean_esc) ? p.mean_esc : p.median_esc));
-    return ['Model ' + modelLabel() + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
+    return ['Model ' + lab + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
       (x && x.latest && x.latest.date) || ''];
   }
   return [w.src_label || w.src, w.src_date || ''];
@@ -3245,6 +3311,29 @@ function contingencyLabel(c) {
   return p ? 'Contingency ' + p : 'Contingency (owner’s fixed amount)';
 }
 
+// A past bid date: the price tables hold every public bid, so lines can be
+// priced partly from projects bid on or after it, this same job included
+// (owner, 2026-11-29: a line priced with no reference at all)
+function laterLinesNote(r) {
+  const n = (r.lines || []).filter(l => ((wsRefs(l) || {}).n_later || 0) > 0).length;
+  if (!n) return null;
+  const d = (S.resultReq || {}).bid_date || 'your bid date';
+  return el('div', { class: 'warnnote', text: n + ' line' + (n === 1 ? ' is' : 's are') + ' priced partly from projects bid on or after '
+    + d + ', which can include this same job. For a past job, these prices are not a fair test; each such line says so under Reference.' });
+}
+
+// "(3 lines from the P50 model)": lines pinned to the model not chosen above
+function otherModelNote(r) {
+  const b = worksheetBasis();
+  if (b === 'history') return '';
+  const n = (r.lines || []).filter(l => {
+    const w = S.ws.lines[l.row_id];
+    return w && (w.src === 'model_p50' || w.src === 'model_p70') && w.src !== 'model_' + b;
+  }).length;
+  if (!n) return '';
+  return ' (' + n + ' line' + (n === 1 ? '' : 's') + ' from the ' + (b === 'p50' ? 'P70' : 'P50') + ' model)';
+}
+
 function renderWsTotals(r) {
   const host = $('#ws-totals');
   host.innerHTML = '';
@@ -3253,9 +3342,11 @@ function renderWsTotals(r) {
   const partial = t.missing > 0 || omitted > 0;
   const basis = el('div', { class: 'basis' }, [
     el('span', { class: 'lab', text: worksheetBasis() === 'history' ? 'Recent bid median'
-      : isNum(r.headline?.[worksheetBasis()]) ? 'Prices from ' + basisLabel() : 'Model prices unavailable' }),
+      : isNum(r.headline?.[worksheetBasis()]) ? 'Prices from ' + basisLabel() + otherModelNote(r)
+      : 'Model prices unavailable' }),
     S.ws.refsError && worksheetBasis() === 'history'
       ? el('span', { class: 'warnnote', text: 'Recent bids could not be loaded; check missing prices.' }) : null,
+    laterLinesNote(r),
   ]);
   const vs = (m) => {
     if (!m) return '\u2014';
@@ -3641,6 +3732,7 @@ function resultRow(l, judg, isOpen) {
   const currentSource = w.src === 'model' ? 'model_' + modelBasis() : w.src;
   const pinned = w.pickedHistory || (w.src || '').startsWith('model_');
   const cur = picks.find(p => p.v === currentSource && (w.src === 'model' || w.src === 'mobilization_pct'
+    || w.src === 'model_p50' || w.src === 'model_p70'
     || (p.price === w.raw && (!w.src_date || p.date === w.src_date)
       && (!w.src_label || p.label === w.src_label)))) || null;
   const sourceLabel = w.src === 'you' ? (w.src_label === 'Takeoff assumption' ? w.src_label : 'Your price') : pinned && isNum(w.raw)
@@ -3661,7 +3753,9 @@ function resultRow(l, judg, isOpen) {
         if (!pk) return;
         // the picked price, rounded per the worksheet's setting (wsLine)
         w.raw = pk.price;
-        w.src = pk.v.startsWith('model_') && worksheetBasis() !== 'history' ? 'model' : pk.v;
+        // the model chosen above follows that choice; the other model is
+        // pinned to this line (it stays when the choice above changes)
+        w.src = pk.v === 'model_' + worksheetBasis() ? 'model' : pk.v;
         w.pickedHistory = pk.v === 'history';
         w.src_label = pk.label;
         w.src_date = pk.date || '';
@@ -3671,8 +3765,11 @@ function resultRow(l, judg, isOpen) {
         afterInput(renderWsNow);
       } }, lead.concat(picks.map(p => el('option', { value: p.v, text: p.short || p.label, title: p.label,
         selected: !!cur && p.v === cur.v }))));
+    const nLater = (wsRefs(l) || {}).n_later || 0;
     ref = el('div', { class: 'reference-choice' }, [
       el('div', { class: 'selected-source', text: cur ? cur.short || cur.label : lead[0].textContent }), select,
+      nLater ? el('div', { class: 'warnnote small', text: 'Also priced from ' + nLater + ' project'
+        + (nLater === 1 ? '' : 's') + ' bid on or after your bid date (listed last).' }) : null,
     ]);
   }
   if (S.ws.flash === l.row_id) { inp.classList.add('flash'); S.ws.flash = null; }
@@ -4066,7 +4163,9 @@ function referencesView(r) {
     ]),
   ]));
   if (r.note) box.appendChild(el('div', { class: 'muted-note', text: r.note }));
-  const all = r.references || [];
+  // the projects bid before the bid date, then those the price also uses
+  // that were bid on or after it (marked)
+  const all = (r.references || []).concat(r.later_references || []);
   if (!all.length) {
     box.appendChild(el('div', { class: 'muted-note', text: 'None of these projects was bid before the bid date.' }));
     return box;
@@ -4100,7 +4199,8 @@ function referencesView(r) {
       const bidsRow = el('tr', { class: 'bidsrow', style: 'display:none' },
         el('td', { colspan: REF_COLS.length + 1 }, bidsTable(x)));
       const projectRow = el('tr', {}, [
-        el('td', { class: 'nowrap', text: x.date }),
+        el('td', { class: 'nowrap' }, [document.createTextNode(x.date),
+          x.later ? el('div', { class: 'warnnote small', text: 'on or after your bid date' }) : null]),
         el('td', { title: x.title || '' }, [
           el('div', {}, projLink(x.project, () => openBidTab(x.key, x.project, refMarks(r, x)))),
           el('div', { class: 'dim', text: x.owner + (x.same_owner ? ' (same owner)' : '') }),
@@ -4132,6 +4232,7 @@ function referencesView(r) {
   more.addEventListener('click', () => { state.all = !state.all; if (!state.all) state.sort = null; paint(); });
   box.appendChild(el('div', { class: 'muted-note', style: 'margin:6px 0 3px', text:
     'Each row summarizes matching quotes from one project bid before ' + r.bid_date
+    + ((r.later_references || []).length ? ' (rows marked \u201con or after your bid date\u201d are in the price too)' : '')
     + '. Unit prices are dollars per ' + r.unit + ' at the time of bidding.'
     + (all.length > (r.top || 3) ? ' The first ' + (r.top || 3) + ' projects are ranked by relevance.' : '') }));
   box.appendChild(tableHost);

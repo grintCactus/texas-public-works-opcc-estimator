@@ -342,6 +342,24 @@ _WHY_PLAIN = {
 }
 
 
+def _later_note(later, undated):
+    """What the price uses beyond the references dated before the bid date
+    (owner, 2026-11-29): the price tables hold every public bid, so a past
+    bid date does not keep later projects, or this same job, out of a price."""
+    parts = []
+    if later:
+        parts.append("%d project%s bid on or after your bid date (listed last "
+                     "and marked; one may be this same job)"
+                     % (later, "" if later == 1 else "s"))
+    if undated:
+        parts.append("%d undated project%s (not listed)"
+                     % (undated, "" if undated == 1 else "s"))
+    if not parts:
+        return None
+    return ("The price also uses %s: the price tables hold every public bid, "
+            "including bids after a past bid date." % " and ".join(parts))
+
+
 def plain_why(s):
     """An estimator's "why" for the page: known codes in plain words, the
     rest as english() gives it."""
@@ -2811,6 +2829,7 @@ class ProductionEngine:
             for i, c in enumerate(cls):
                 x = self._references_for(i, q, items, cls, r, to_year, target)
                 refs = x.get("references") or []
+                later_refs = x.get("later_references") or []
                 esc = [(rf.get("escalated_unit") or rf.get("median_unit"))
                        for rf in refs]
                 esc = sorted(v for v in esc if v)
@@ -2855,6 +2874,11 @@ class ProductionEngine:
                               if esc else None),
                     "latest": pick(latest) if latest else None,
                     "picks": [pick(rf) for rf in refs[:picks]],
+                    # in the price but bid on or after the bid date: listed
+                    # last on the worksheet, marked (owner, 2026-11-29)
+                    "later": [dict(pick(rf), later=True)
+                              for rf in later_refs[:picks]],
+                    "n_later": len(later_refs),
                     "generic": w.startswith("Generic match"),
                     "thin": w.startswith("Thin evidence"),
                     "warning": w or None,
@@ -3037,16 +3061,19 @@ class ProductionEngine:
         dD = _dt.date.fromisoformat(D)
         own = target.get("owner")
         esc_cache = {}
-        refs, later, undated = [], 0, 0
+        refs, later, undated, later_refs = [], 0, 0, []
         for e in ents:
             pkk = e["key"]
             date = self.panel.avail.get(pkk) or E.NEVER
             if date == E.NEVER:
                 undated += 1
                 continue
-            if date >= D:
+            # a project bid on or after the bid date is in the price (the
+            # tables hold every public bid): listed last, marked (owner,
+            # 2026-11-29: a priced line showed no reference at all)
+            is_later = date >= D
+            if is_later:
                 later += 1
-                continue
             y = e["year"]
             if y not in esc_cache:
                 ee = (E.escalation(self.tab, y, to_year, market)
@@ -3067,8 +3094,9 @@ class ProductionEngine:
             tots = self.panel.totals.get(pkk) or []
             bu = [u for _b, u, _q, _w in e["bids"] if u and u > 0]
             mean_u = (sum(bu) / len(bu)) if bu else None
-            refs.append({
-                "key": pkk, "project": project_title(pkk, market),
+            (later_refs if is_later else refs).append({
+                "key": pkk, "later": is_later,
+                "project": project_title(pkk, market),
                 "title": meta.get("title") or "",
                 "owner": (owner_name(oid) if oid else
                           (("TxDOT, %s County" % meta["county"])
@@ -3099,18 +3127,8 @@ class ProductionEngine:
                 "source": self.sources.get(pkk, meta)})
         refs.sort(key=lambda x: x["date"], reverse=True)    # newer first on ties
         refs.sort(key=lambda x: -x["score"])
-        note = None
-        if later or undated:
-            note = ("The median price also counts %s, not listed here: the "
-                    "price tables use every public bid, while this list shows "
-                    "only projects dated before your bid date." % (
-                        " and ".join(x for x in (
-                            ("%d project%s bid on or after your bid date"
-                             % (later, "" if later == 1 else "s"))
-                            if later else "",
-                            ("%d undated project%s" % (undated, "" if
-                                                       undated == 1 else "s"))
-                            if undated else "") if x)))
+        later_refs.sort(key=lambda x: x["date"])
+        note = _later_note(later, undated)
         return dict(base, tier=tier, kind=kind, derivation=derivation,
                     warning=warning, note=note,
                     cell={"label": _cell_label(kind, key),
@@ -3123,7 +3141,8 @@ class ProductionEngine:
                                 "price": price, "trace_price": tp,
                                 "price_match": ok_price},
                     market_unit_price=tp, p50_unit_price=p50_unit,
-                    references=refs, hidden_later=later,
+                    references=refs, later_references=later_refs,
+                    hidden_later=later,
                     hidden_undated=undated)
 
     def _references_close(self, base, t, it, market, to_year, D, target, s50,
@@ -3217,20 +3236,9 @@ class ProductionEngine:
         elif n_let < 5:
             warning = ("Thin evidence: only %d earlier project%s behind this "
                        "price." % (n_let, "" if n_let == 1 else "s"))
-        refs, later, undated = self._ref_rows(ents, it, market, to_year, D,
+        refs, later, undated, later_refs = self._ref_rows(ents, it, market, to_year, D,
                                               target)
-        note = None
-        if later or undated:
-            note = ("The median price also counts %s, not listed here: the "
-                    "price uses every public bid, while this list shows "
-                    "only projects dated before your bid date." % (
-                        " and ".join(x for x in (
-                            ("%d project%s bid on or after your bid date"
-                             % (later, "" if later == 1 else "s"))
-                            if later else "",
-                            ("%d undated project%s" % (undated, "" if
-                                                       undated == 1 else "s"))
-                            if undated else "") if x)))
+        note = _later_note(later, undated)
         p50_unit = (tp * s50) if (s50 and tp) else None
         return dict(base, tier=tier, kind="close", derivation=derivation,
                     warning=warning, note=note,
@@ -3247,7 +3255,8 @@ class ProductionEngine:
                                 "price": price, "trace_price": tp,
                                 "price_match": ok_price},
                     market_unit_price=tp, p50_unit_price=p50_unit,
-                    references=refs, hidden_later=later,
+                    references=refs, later_references=later_refs,
+                    hidden_later=later,
                     hidden_undated=undated)
 
     def _ref_rows(self, ents, it, market, to_year, D, target):
@@ -3260,16 +3269,19 @@ class ProductionEngine:
         dD = _dt.date.fromisoformat(D)
         own = target.get("owner")
         esc_cache = {}
-        refs, later, undated = [], 0, 0
+        refs, later, undated, later_refs = [], 0, 0, []
         for e in ents:
             pkk = e["key"]
             date = self.panel.avail.get(pkk) or E.NEVER
             if date == E.NEVER:
                 undated += 1
                 continue
-            if date >= D:
+            # a project bid on or after the bid date is in the price (the
+            # tables hold every public bid): listed last, marked (owner,
+            # 2026-11-29: a priced line showed no reference at all)
+            is_later = date >= D
+            if is_later:
                 later += 1
-                continue
             y = e["year"]
             if y not in esc_cache:
                 ee = (E.escalation(self.tab, y, to_year, market)
@@ -3290,8 +3302,9 @@ class ProductionEngine:
             tots = self.panel.totals.get(pkk) or []
             bu = [u for _b, u, _q, _w in e["bids"] if u and u > 0]
             mean_u = (sum(bu) / len(bu)) if bu else None
-            refs.append({
-                "key": pkk, "project": project_title(pkk, market),
+            (later_refs if is_later else refs).append({
+                "key": pkk, "later": is_later,
+                "project": project_title(pkk, market),
                 "title": meta.get("title") or "",
                 "owner": (owner_name(oid) if oid else
                           (("TxDOT, %s County" % meta["county"])
@@ -3320,7 +3333,8 @@ class ProductionEngine:
                 "source": self.sources.get(pkk, meta)})
         refs.sort(key=lambda x: x["date"], reverse=True)
         refs.sort(key=lambda x: -x["score"])
-        return refs, later, undated
+        later_refs.sort(key=lambda x: x["date"])
+        return refs, later, undated, later_refs
 
     # -- the status block ----------------------------------------------------------
     def status(self):

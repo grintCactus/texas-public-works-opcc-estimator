@@ -1713,6 +1713,101 @@ class Http(unittest.TestCase):
         st, _, _ = self._req("/api/nothing-here")
         self.assertEqual(st, 404)
 
+    def test_every_reply_carries_the_build_stamp(self):
+        # the reload notice: the page compares this with the stamp it loaded
+        # with (owner, 2026-11-29)
+        for path in ("/", "/app.js", "/api/status", "/api/nothing-here"):
+            with self.subTest(path=path):
+                st, h, out = self._req(path)
+                self.assertEqual(h["X-App-Build"], app.BUILD)
+        st, h, out = self._req("/api/status")
+        self.assertEqual(json.loads(out)["build"], app.BUILD)
+
+
+# ===========================================================================
+class LaterReferences(unittest.TestCase):
+    """A price that uses projects bid on or after the bid date lists them,
+    last and marked (owner, 2026-11-29: a line was priced with no reference;
+    the price tables hold every public bid, a past bid date included)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ENG.load_references()
+        if not ENG.refs_state["ready"]:
+            raise RuntimeError(ENG.refs_state["error"])
+
+    def refs(self, bid_date):
+        req = {"market": "municipal", "n_bidders": 4, "bid_date": bid_date,
+               "items": CREEK}
+        return {x["row_id"]: x for x in
+                ENG.worksheet_refs(app._plain_request(req))["lines"]}
+
+    def test_a_past_bid_date_lists_the_later_projects_marked(self):
+        now, old = self.refs("2027-01-04"), self.refs("2019-01-02")
+        self.assertTrue(all(x["n_later"] == 0 and x["later"] == []
+                            for x in now.values()))
+        moved = [k for k, x in old.items() if x["n_later"] and now[k]["n_refs"]]
+        self.assertTrue(moved)
+        for k in moved:
+            with self.subTest(row=k):
+                self.assertTrue(old[k]["later"])
+                self.assertTrue(all(p["later"] for p in old[k]["later"]))
+                # listed (before the bid date) and marked (on or after it)
+                # never overlap
+                self.assertTrue(all(p["date"] >= "2019-01-02"
+                                    for p in old[k]["later"]))
+                self.assertTrue(all(p["date"] < "2019-01-02"
+                                    for p in old[k]["picks"]))
+
+    def test_page_lists_them_last_and_says_so(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        self.assertIn("((x && x.later) || []).forEach((pk, i) => {", js)
+        self.assertIn("function laterLinesNote(r)", js)
+        self.assertIn("(r.references || []).concat(r.later_references || [])", js)
+
+
+# ===========================================================================
+class ReloadNotice(unittest.TestCase):
+    """A tab left open across an update is told to reload (owner,
+    2026-11-29: an old page asked for fewer of "your prices")."""
+
+    def test_stamp_is_short_hex_and_follows_the_code(self):
+        self.assertRegex(app.BUILD, r"^[0-9a-f]{12}$")
+        self.assertEqual(app._build_stamp(), app.BUILD)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.js"), "w") as fh:
+                fh.write("one")
+            with mock.patch.object(app, "STATIC_DIR", d):
+                a = app._build_stamp()
+                with open(os.path.join(d, "app.js"), "w") as fh:
+                    fh.write("two")
+                b = app._build_stamp()
+                self.assertEqual(app._build_stamp(), b)
+            self.assertNotEqual(a, b)
+
+    def test_every_line_offers_both_models(self):
+        # owner, 2026-11-29: with P70 chosen for the worksheet a line can
+        # still take the P50 model, and the reverse; the pick stays when the
+        # choice above changes, and follows the current estimate's price
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        picks = js[js.index("function wsPicks(l)"):js.index("function wsSource(l, w)")]
+        self.assertIn("for (const basis of ['p50', 'p70'])", picks)
+        self.assertNotIn("[worksheetBasis()]", picks)
+        basis = js[js.index("function setBasis(b)"):js.index("function useTakeoffAssumption")]
+        self.assertNotIn("'model_p50', 'model_p70', 'model_p80'].includes(w.src)", basis)
+        self.assertIn("w.src = pk.v === 'model_' + worksheetBasis() ? 'model' : pk.v;", js)
+        self.assertIn("} else if (w.src === 'model_p50' || w.src === 'model_p70') {", js)
+        self.assertIn("function otherModelNote(r)", js)
+
+    def test_page_reads_the_stamp_and_offers_a_reload(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        self.assertIn("noteBuild(r.headers.get('X-App-Build'))", js)
+        self.assertIn("function showReloadBar()", js)
+        self.assertIn("window.location.reload()", js)
+        self.assertIn("'visibilitychange'", js)
+        css = open(os.path.join(HERE, "static", "style.css"), encoding="utf-8").read()
+        self.assertIn(".reload-bar", css)
+
 
 # ===========================================================================
 class Matching(unittest.TestCase):
