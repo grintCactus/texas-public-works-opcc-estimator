@@ -572,17 +572,79 @@ BLEND_THIN = dict(BLEND_THIN_SETTINGS)
 # mobilization and temporary erosion control are set by the engineer by
 # convention, so the estimate is judged on the unit-priced lines it prices
 # from bids.
-# SCOPE_UNIT_LINES (default OFF: production's P50 / P80 and calibration keep
-# the covered scope): calibrate_forward builds each back-test schedule
+# SCOPE_UNIT_LINES (ON in production since round 30, 2026-11-29: the owner's
+# rule that P50 / P80 are judged, and every coefficient fitted, on the total of
+# the eligible lines): calibrate_forward builds each back-test schedule
 # WITHOUT its lump-sum lines (scope_lump_sum: an LS-type unit, or any
 # mobilization line) and without owner-set money.  The actual is the low
 # bidder's own amount on the remaining covered lines that the pass priced;
 # uncovered and unpriced lines are out of both sides.  A letting needs
 # MIN_SCHEDULE_ITEMS such lines.  Centring, the P80 divisor and the guard are
 # fitted on these records.  src/unit_line_accuracy.py turns it on and scores.
-SCOPE_UNIT_LINES = False
+SCOPE_UNIT_LINES = True
 SCOPE_LS_UNITS = frozenset(("LS", "L.S.", "LUMP SUM", "LOT", "JOB"))
 RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
+# ROUND 30 (2026-11-29, handoff/scratchpad/p50fix/PREREGISTRATION_ROUND30.md):
+# the owner's rule that every fitted coefficient leaves out the lump-sum and
+# the not-covered items, and that a coefficient read off a total reads the
+# total of the other items only.  ELIGIBLE_FITS names the fits that read
+# only ELIGIBLE lines: not scope_lump_sum (an LS-type unit, or mobilization
+# in any unit), not line_coverage (not covered) and not owner-set money
+# (is_owner_fixed on the letting's bids):
+#   disc   the competition discount f(n): low / median of the bidders'
+#          eligible subtotals, by bidder count, from the price pool's
+#          lettings (was: whole bid totals from the totals files)
+#   d1     T1's D1 cells (TxDOT): the same eligible subtotals
+#   cmp    the comparables: a candidate's size is its winner's eligible
+#          subtotal, its other lines are never matched, beta reads eligible
+#          lines only (comparables.ELIGIBLE)
+#   index  the escalation index arms: eligible rows only
+#   refs   the reference cells (and F1's size cells): eligible rows only
+# Production before round 30: none of them.
+ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
+ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
+DISC_ELIGIBLE_FILE = "competition_discount_eligible.csv"   # written by calibrate_forward
+INDEX_ELIGIBLE_FILE = "index_eligible.csv"                 # written by calibrate_forward
+# FACE_VALUE_FIXED (round 30): P70, P80 and the bands divide only the modelled
+# part of P50; owner-set money and the amounts a user enters (lump sums, a
+# mobilization share) are added at face value to every figure.
+FACE_VALUE_FIXED = True
+_ELIG_MEMO = {}
+
+
+def eligible_line(family, unit, description=""):
+    """Round 30: a line the fits may read, by its own words: not a lump sum
+    (scope_lump_sum) and covered (line_coverage).  Owner-set money is decided
+    per letting from its bids (is_owner_fixed)."""
+    k = (family or "", unit or "", description or "")
+    v = _ELIG_MEMO.get(k)
+    if v is None:
+        v = _ELIG_MEMO[k] = not (scope_lump_sum(family, unit, description)
+                                 or line_coverage(description, family, unit))
+    return v
+
+
+def eligible_subtotals(d):
+    """Round 30: (low, median, eligible keys) of a back-test letting's bidder
+    subtotals on its eligible lines (d["eu"]: key -> bidder -> amount, filled
+    by calibrate_forward's pool loop), owner-set keys out; the low is the
+    awarded bidder's.  None without a positive low and median."""
+    eu = d.get("eu")
+    if not eu or len(d["win"]) != 1:
+        return None
+    tot = collections.defaultdict(float)
+    nk = 0
+    for k, by in eu.items():
+        if is_owner_fixed(d["prices"].get(k, ()), k[0], k[1], k[4]):
+            continue
+        nk += 1
+        for b, a in by.items():
+            tot[b] += a
+    low = tot.get(next(iter(d["win"])), 0.0)
+    vals = [v for v in tot.values() if v > 0]
+    if low <= 0 or not vals:
+        return None
+    return low, statistics.median(vals), nk
 # what production_b() turns off (with comparables.MUNI_REMOVAL_IDENTITY and
 # item_tokens.ABANDON_IDENTITY / ABANDON_FAMILY_KEY)
 B_RULE_SWITCHES = ("MUNI_CELLS", "F1_PIPE_ONLY", "FAMILY_CELL_T2",
@@ -1635,6 +1697,37 @@ class Tables:
                         "lettings": int(_f(r.get("lettings"), 0) or 0)}
             if not into:
                 self.missing.append(name)
+        # Round 30 (ELIGIBLE_FITS): the discount and the index refitted on
+        # eligible lines only, as calibrate_forward(write=True) wrote them;
+        # without the files the published tables stay, and the notes say so
+        self.eligible_tables = []
+        if "disc" in ELIGIBLE_FITS:
+            rows_e = _read(DISC_ELIGIBLE_FILE)
+            if rows_e:
+                self.disc, self.disc_muni = {}, {}
+                for r in rows_e:
+                    into = (self.disc_muni if r.get("table") == "municipal"
+                            else self.disc)
+                    into[int(float(r["n_bidders"]))] = {
+                        "f": float(r["f"]), "p25": _f(r.get("p25")),
+                        "p75": _f(r.get("p75")),
+                        "lettings": int(float(r.get("lettings") or 0))}
+                self.eligible_tables.append("disc")
+            else:
+                self.notes.append("%s absent: the competition discount is "
+                                  "the published whole-bid one" %
+                                  DISC_ELIGIBLE_FILE)
+        if "index" in ELIGIBLE_FITS:
+            rows_e = _read(INDEX_ELIGIBLE_FILE)
+            if rows_e:
+                self.index = collections.defaultdict(dict)
+                for r in rows_e:
+                    self.index[r["arm"]][str(r["to"]).strip()] = float(
+                        r["index"])
+                self.eligible_tables.append("index")
+            else:
+                self.notes.append("%s absent: the escalation index is the "
+                                  "published one" % INDEX_ELIGIBLE_FILE)
 
         self.borrow_sigma = {}
         for r in _read("qty_shape_borrow_sigma.csv"):
@@ -1680,8 +1773,26 @@ class Tables:
         sizes = [] if SIZE_FALLBACK else None
         pool = _reference_pool(sizes)
         avail = _letting_dates()
-        self.size_cells = (SizeCells(pool, sizes, avail)
-                           if sizes is not None else None)
+        if "refs" in ELIGIBLE_FITS:
+            # round 30: every reference cell reads eligible history rows only
+            # (the published price_reference*.csv keep every row); the three
+            # tiers are rebuilt as ForwardTables reads them, at D = NEVER
+            keep_ = [i for i, r in enumerate(pool)
+                     if eligible_line(r[2], r[3], r[9])]
+            pool_c = [pool[i] for i in keep_]
+            sizes_c = [sizes[i] for i in keep_] if sizes is not None else None
+            del keep_
+            ce = _reference_cells(pool_c, None, avail)
+            kinds_e = _forward_kinds(ce, avail)
+            self.ref_tok = _FwdMap(kinds_e["tok"], NEVER)
+            self.ref_band = _FwdMap(kinds_e["band"], NEVER)
+            self.ref = _FwdMap(kinds_e["fam"], NEVER)
+            self.tok_inv = ce["tok_inv"]
+            self.eligible_tables.append("refs")
+        else:
+            pool_c, sizes_c = pool, sizes
+        self.size_cells = (SizeCells(pool_c, sizes_c, avail)
+                           if sizes_c is not None else None)
         self.comparables = comparables_pools(pool, avail)
         # T1: the mobilization ratio from the pool; D1 records and model
         # totals from the last calibrate_forward(write=True)
@@ -1691,7 +1802,7 @@ class Tables:
         # tables are (a cell counts with >= MUNI_CELLS_NMIN lettings)
         self.ref_tok_m = self.ref_band_m = self.ref_m = None
         if MUNI_CELLS:
-            cm = _reference_cells([r for r in pool if r[0] == "municipal"])
+            cm = _reference_cells([r for r in pool_c if r[0] == "municipal"])
             self.ref_tok_m = _MuniMap(cm["tok"], None, MUNI_CELLS_NMIN, "tok", {})
             self.ref_band_m = _MuniMap(cm["band"], None, MUNI_CELLS_NMIN,
                                        "band", {})
@@ -1702,7 +1813,7 @@ class Tables:
         # lettings (no date cut: the published token table has none either)
         self.tok_kind = self.tok_inv_all = None
         if CLOSE_FIRST or FALLBACK_CLOSE:
-            cc = _reference_cells(pool)
+            cc = _reference_cells(pool_c)
             self.tok_kind = _FwdKind(cc["tok"], "tok", 2, avail)
             self.tok_inv_all = cc["tok_inv_all"]
             self.close_D = "9999-12-31"
@@ -2760,6 +2871,10 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
     # amount nobody estimated or bid.
     if fixed_total:
         out["expected_low"] += fixed_total
+    # FACE_VALUE_FIXED (round 30): what a quantile divides -- the modelled part
+    # only; owner-set and entered amounts go on at face value after it
+    fv_ = fixed_total if FACE_VALUE_FIXED else 0.0
+    mod_ = out["expected_low"] - fv_
     if c and total > 0:
         # calibration holds quantiles of est/actual, so actual = est / ratio
         for lo_k, hi_k, name in (("p25", "p75", "p50_band"),
@@ -2769,8 +2884,7 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 if c.get("quantiles_basis") == "centred":
                     # quantiles of the centred ratio, the one the estimate
                     # above actually has: invert them directly
-                    out[name] = (out["expected_low"] / hi,
-                                 out["expected_low"] / lo)
+                    out[name] = (mod_ / hi + fv_, mod_ / lo + fv_)
                 else:
                     # older files hold quantiles of the UNCORRECTED ratio, so
                     # the centring factor has to come back out of them or the
@@ -2789,7 +2903,7 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         p20 = _f(c.get("p_not_under")) or _f(c.get("p20"))
         if c.get("quantiles_basis") == "centred" and p20 and p20 > 0:
             out["p80_multiplier"] = 1.0 / p20
-            out["expected_low_p80"] = out["expected_low"] / p20
+            out["expected_low_p80"] = mod_ / p20 + fv_
             lvl = _f(c.get("not_under_level"))
             if lvl:
                 out["not_under_level"] = lvl
@@ -2799,7 +2913,7 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         if (c.get("quantiles_basis") == "centred" and p30
                 and math.isfinite(p30) and p30 > 0):
             out["p70_multiplier"] = 1.0 / p30
-            out["expected_low_p70"] = out["expected_low"] / p30
+            out["expected_low_p70"] = mod_ / p30 + fv_
             out["p70_calibration_n"] = _f(c.get("p70_calibration_n") or c.get("n"))
         out["calibration_n"] = _f(c.get("n"))
         out["calibration_market"] = c.get("market")
@@ -3638,18 +3752,47 @@ class _ForwardIndex:
 
     ARMS = ("Municipal", "TxDOT", "_default")
 
-    def __init__(self, avail):
+    def __init__(self, avail, eligible=False):
         import numpy as np
         import pandas as pd
         self.np = np
         use = ["source", "source_set", "project_key", "year", "item_key",
                "unit_price", "competition_class", "project_kind",
                "date_precision", "is_engineer_estimate", "price_basis"]
+        if eligible:                         # round 30: the line's own words
+            use += ["item_family", "unit", "desc_norm"]
         m = pd.read_csv(os.path.join(CLEAN, "master_panel.csv"),
                         encoding="utf-8-sig", low_memory=False,
                         usecols=lambda c: c in use,
                         dtype={"year": str, "item_key": str,
                                "project_key": str})
+        if eligible:
+            # ELIGIBLE_FITS "index": lump sums, not-covered lines and owner-
+            # set money (an allowance-like item bid at one identical amount
+            # within its letting) never enter an index arm
+            fu = m.item_family.fillna("").astype(str)
+            uu = m.unit.fillna("").astype(str)
+            du = m.desc_norm.fillna("").astype(str).str.strip()
+            memo_e, memo_a = {}, {}
+            el, al = [], []
+            for f_, u_, d_ in zip(fu, uu, du):
+                k_ = (f_, u_, d_)
+                v = memo_e.get(k_)
+                if v is None:
+                    v = memo_e[k_] = eligible_line(f_, u_, d_)
+                    memo_a[k_] = allowance_like(f_, u_, d_)
+                el.append(v)
+                al.append(memo_a[k_])
+            el = np.array(el)
+            al = np.array(al)
+            if al.any():
+                g = m.loc[al].groupby(["project_key", "item_key"]).unit_price
+                fixed = ((g.transform("count") >= 2)
+                         & ((g.transform("max") - g.transform("min")) <= 0.01))
+                pos = m.index.get_indexer(fixed.index[fixed.values])
+                el[pos] = False
+            m = m.loc[el].drop(columns=["item_family", "unit", "desc_norm"])
+            del fu, uu, du, el, al
         ee = m.is_engineer_estimate.fillna(False).astype(bool)
         precise = m.date_precision == "precise"
         cols = ["item_key", "year", "project_key", "unit_price"]
@@ -3798,6 +3941,37 @@ class _ForwardDiscount:
         return pooled, muni
 
 
+class _ForwardDiscountE(_ForwardDiscount):
+    """Round 30 (ELIGIBLE_FITS "disc"): the two discount tables refitted the
+    same way (_ForwardDiscount._fit) on the price pool's lettings, from the
+    low / median of the bidders' ELIGIBLE subtotals (eligible_subtotals) in
+    place of the whole bid totals.  A letting needs >= MIN_SCHEDULE_ITEMS
+    eligible keys; a municipal one >= 2 bidders (as the municipal totals
+    file required)."""
+
+    def __init__(self, lets, avail):
+        import numpy as np
+        import pandas as pd
+        self.np = np
+        lr = []
+        for pk, d in lets.items():
+            st = eligible_subtotals(d)
+            if st is None or st[2] < MIN_SCHEDULE_ITEMS:
+                continue
+            n = len(d["bt"])
+            if d["mk"] == "municipal" and n < 2:
+                continue
+            lr.append(("municipal" if d["mk"] == "municipal" else "txdot",
+                       avail.get(pk, NEVER), n, st[0], st[1]))
+        ld = pd.DataFrame(lr, columns=["src", "D", "n_bidders", "low",
+                                       "median"])
+        ld["D"] = ld.D.where(ld.D.str.match(r"^\d{4}-\d\d-\d\d$"), NEVER)
+        ld["lom"] = ld.low / ld["median"]
+        self.LD = ld.sort_values("D", kind="mergesort").reset_index(drop=True)
+        self.LDD = self.LD.D.values
+        self._k, self._res = None, None
+
+
 _FWD_HEAVY = frozenset(("price_median", "qty_median", "vintage_year",
                         "n_owners"))
 _FWD_EMPTY = {"n_projects": 0, "n_owners": 0, "price_median": None,
@@ -3921,6 +4095,15 @@ class _FwdMap:
         if r is None or r["n_projects"] < self.fk.minn:
             return default
         return r
+
+    def __iter__(self):
+        return iter([k for k, _ in self.items()])
+
+    def __contains__(self, k):
+        return self.get(k) is not None
+
+    def keys(self):
+        return [k for k, _ in self.items()]
 
     def items(self):
         if self._items is None:
@@ -4063,11 +4246,20 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     the bids' order statistic, not a scope)."""
     tab = Tables()
     avail = _letting_dates()
-    findex = _ForwardIndex(avail)
+    findex = _ForwardIndex(avail, eligible="index" in ELIGIBLE_FITS)
     fdisc = _ForwardDiscount(avail)
     sizes = [] if SIZE_FALLBACK else None
     pool = _reference_pool(sizes)
-    cells = _reference_cells(pool, sizes, avail)
+    if "refs" in ELIGIBLE_FITS:
+        # round 30: the reference cells read eligible history rows only
+        keep_ = [i for i, r in enumerate(pool)
+                 if eligible_line(r[2], r[3], r[9])]
+        pool_c = [pool[i] for i in keep_]
+        sizes_c = [sizes[i] for i in keep_] if sizes is not None else None
+        del keep_
+    else:
+        pool_c, sizes_c = pool, sizes
+    cells = _reference_cells(pool_c, sizes_c, avail)
     lsz = _line_sizes(pool, sizes) if sizes is not None else {}
     # P_L (round 13): the market levels from the training rows; built for
     # the leak guards whenever `fitted` is asked for, priced from only when
@@ -4076,13 +4268,13 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             if (MUNI_TXDOT_LEVEL or fitted is not None) else None)
     pools = comparables_pools(pool, avail)
     t1 = T1State(pool, avail) if TXDOT_C4D1 else None
-    kinds_m, cells_m = muni_forward_kinds(pool, avail)      # MC
+    kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
     lch = LowConfShare(pool, avail) if LOWCONF else None   # low confidence (display)
     if fitted is not None:
         if cells_m is None:
             # the leak guards check MC's cells even while MUNI_CELLS is off
             # (nothing is priced from them then)
-            cells_m = _reference_cells([r for r in pool if r[0] == "municipal"])
+            cells_m = _reference_cells([r for r in pool_c if r[0] == "municipal"])
         fitted.update({"size_cells": cells["size"], "comparables": pools,
                        "t1": t1, "muni_cells": cells_m, "market_level": ml13})
     cov = collections.Counter()
@@ -4094,6 +4286,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                  "prices": collections.defaultdict(list), "wamt": {},
                  "yr": collections.Counter(), "bamt": {},
                  "nb": collections.defaultdict(set)})
+    _eu_on = bool(ELIGIBLE_FITS & {"disc", "d1"})
     for mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr in pool:
         if q is None or q <= 0:
             continue
@@ -4111,13 +4304,19 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         if COVERAGE_SCOPE and line_coverage(dn, fam, un):
             ba = d["bamt"].setdefault(k, collections.defaultdict(float))
             ba[b] += q * u                 # every bidder's amount (sensitivity)
+        if _eu_on and eligible_line(fam, un, dn):    # round 30
+            eu_ = d.setdefault("eu", {}).setdefault(
+                k, collections.defaultdict(float))
+            eu_[b] += q * u
         if w:
             d["win"].add(b)
             d["sched"][k] = d["sched"].get(k, 0.0) + q
             d["rows"][k].append(q)
             d["wamt"][k] = d["wamt"].get(k, 0.0) + q * u
             d["yr"][yr] += 1
-    del pool
+    del pool, pool_c
+    if "disc" in ELIGIBLE_FITS:
+        fdisc = _ForwardDiscountE(lets, avail)       # round 30
     todo = []
     for pk, d in lets.items():
         if len(d["win"]) != 1 or len(d["bt"]) < 2 or not d["sched"]:
@@ -4213,7 +4412,13 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             cov["scored_with_uncovered"] += 1
             unc_mk[mk] += 1
         if t1 is not None and mk == "txdot":
-            t1.note_scored(D, n, tot, wt, statistics.median(d["bt"].values()))
+            if "d1" in ELIGIBLE_FITS:          # round 30: eligible subtotals
+                st_ = eligible_subtotals(d)
+                if st_ is not None:
+                    t1.note_scored(D, n, tot, st_[0], st_[1])
+            else:
+                t1.note_scored(D, n, tot, wt,
+                               statistics.median(d["bt"].values()))
         trips[mk].append((D, bp, fixed, cv["actual_low"]))
         trips["all"].append((D, bp, fixed, cv["actual_low"]))
         if per_letting is not None:
@@ -4328,6 +4533,28 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         forward_scores(per_letting, b_records=b_pl)
     if write and t1 is not None:
         t1.write(os.path.join(CLEAN, T1_FILE))
+    if write and "disc" in ELIGIBLE_FITS:
+        # round 30: the discount tables a NEW schedule reads (Tables)
+        pooled_, muni_ = fdisc.at(NEVER)
+        with open(os.path.join(CLEAN, DISC_ELIGIBLE_FILE), "w",
+                  encoding="utf-8-sig", newline="") as f:
+            wr = csv.writer(f)
+            wr.writerow(["table", "n_bidders", "f", "p25", "p75", "lettings",
+                         "basis"])
+            for name_, tb_ in (("pooled", pooled_), ("municipal", muni_)):
+                for n_, row_ in sorted(tb_.items()):
+                    wr.writerow([name_, n_, repr(row_["f"]), repr(row_["p25"]),
+                                 repr(row_["p75"]), row_["lettings"],
+                                 "eligible_subtotals"])
+    if write and "index" in ELIGIBLE_FITS:
+        # round 30: the escalation arms a NEW schedule reads (Tables)
+        with open(os.path.join(CLEAN, INDEX_ELIGIBLE_FILE), "w",
+                  encoding="utf-8-sig", newline="") as f:
+            wr = csv.writer(f)
+            wr.writerow(["arm", "to", "index", "basis"])
+            for arm_, lv_ in sorted(findex.at(NEVER).items()):
+                for y_, v_ in sorted(lv_.items()):
+                    wr.writerow([arm_, y_, repr(v_), "eligible_rows"])
     if write and rows_out:
         with open(os.path.join(CLEAN, "estimator_calibration.csv"), "w",
                   encoding="utf-8-sig", newline="") as f:
@@ -4408,6 +4635,7 @@ def comparables_pools(pool, avail, markets=("municipal", "txdot")):
     if not COMPARABLES_BLEND:
         return None
     me = sys.modules[__name__]
+    comparables.ELIGIBLE = "cmp" in ELIGIBLE_FITS     # round 30
     return {mk: comparables.Pool(pool, avail, mk, CLEAN, me) for mk in markets}
 
 
@@ -4457,12 +4685,14 @@ def forward_scores(per_letting, guard=True, b_records=None):
                 errs = []
                 for d, c, fx, w, k in trip[i:j]:
                     p50 = (c * lc + fx) / w
-                    by[k].update({"p50": p50, "p80": p50 / p, "alpha": a,
+                    p80_ = ((c * lc / p + fx) / w if FACE_VALUE_FIXED
+                            else p50 / p)
+                    by[k].update({"p50": p50, "p80": p80_, "alpha": a,
                                   "centring": lc, "divisor": p, "n_prior": i})
                     if bc is not None:
                         by[k]["p80_from_b"] = True
                     got.append(by[k])
-                    errs.append(p50 / p < 1.0)
+                    errs.append(p80_ < 1.0)
                 if guard:
                     alpha = _guard_step(alpha, errs, gamma, GUARD_TARGET)
             i = j
@@ -5710,13 +5940,17 @@ def _selftest():
     x35 = [dict(r) for r in v35]
     forward_scores(x35, b_records=b35)
     sc35 = [(a, b, c) for a, b, c in zip(b35, own35, x35) if "p50" in a]
+    # round 30 (FACE_VALUE_FIXED): the divisor applies to the modelled part,
+    # owner-set money goes on at face value
     chk("35 B80: P50 and centring its own, divisor and alpha B's, P80 = own "
-        "P50 / B's divisor, flagged",
+        "modelled part / B's divisor + owner-set money, flagged",
         (len(sc35) > 0, all(c["p50"] == b["p50"] and
                             c["centring"] == b["centring"] and
                             c["divisor"] == a["divisor"] and
                             c["alpha"] == a["alpha"] and
-                            c["p80"] == c["p50"] / a["divisor"] and
+                            abs(c["p80"] - (c["bid_part"] * c["centring"]
+                                            / a["divisor"] + c["owner_fixed"])
+                                / c["actual_low"]) < 1e-12 and
                             c.get("p80_from_b") for a, b, c in sc35),
          any(b["divisor"] != a["divisor"] for a, b, _ in sc35)),
         (True, True, True))
@@ -5857,8 +6091,27 @@ def _selftest():
          cv37["n_scope_lines"]), (150.0, 30.0, 20.0, 50.0, 2))
     chk("37 nothing priced in the scope -> None",
         scope_actual(d37, ["c"], ok37, set(), 250.0), None)
-    chk("37 the scope is off in production", (SCOPE_UNIT_LINES, RECORD_LINES),
-        (False, False))
+    chk("37 production calibrates on the eligible-line scope (round 30)",
+        (SCOPE_UNIT_LINES, RECORD_LINES), (True, False))
+
+    # 39. round 30: ELIGIBLE_FITS -- eligibility of a line, the eligible
+    #     subtotals (owner-set keys out, the awarded bidder's low), and the
+    #     face-value rule for P80
+    chk("39 eligible_line: unit lines in, LS / mobilization / not covered out",
+        (eligible_line("excavation", "CY", "unclassified channel excavation"),
+         eligible_line("misc", "LS", "temporary erosion control"),
+         eligible_line("mobilization", "EA", "mobilization"),
+         eligible_line("other", "EA", "submersible pump 15 hp")),
+        (True, False, False, False))
+    d39 = {"win": {"A"}, "prices": {("c", "CY", "", "b", "x"): [10.0, 12.0],
+                                    ("contingency", "LS", "", "b", "owner allowance"): [5e4, 5e4]},
+           "eu": {("c", "CY", "", "b", "x"): {"A": 100.0, "B": 120.0, "C": 90.0},
+                  ("contingency", "LS", "", "b", "owner allowance"): {"A": 5e4, "B": 5e4}}}
+    chk("39 eligible_subtotals: owner-set out; awarded low; median of bidders",
+        eligible_subtotals(d39), (100.0, 100.0, 1))
+    chk("39 production reads eligible lines only",
+        (ELIGIBLE_FITS == frozenset(ELIGIBLE_PARTS), FACE_VALUE_FIXED),
+        (True, True))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

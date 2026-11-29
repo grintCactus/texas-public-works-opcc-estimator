@@ -72,30 +72,34 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
                     "engineers_estimate", "ee", "our_estimate",
                     "target_price", "budget")
 
-#: The forward accuracy quoted in the result's context line: the app's own
-#: (covered) scope, lump sums included, municipal 2024-26 and TxDOT 2023-26
-#: (bidder count as bid). Since 2026-11-22 (rounds 22-29, local) from
+#: The forward accuracy quoted in the result's context line, on the owner's
+#: measure since round 30 (2026-11-29, local): the total of the ELIGIBLE lines
+#: (lump sums, not-covered lines and owner-set money out of both sides),
+#: municipal 2024-26 and TxDOT 2023-26 (bidder count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
-#: code's forward run. Update it whenever an estimator change is adopted.
+#: code's forward run (round30/fwd/fwd_E_all.json, reproduced by the install).
+#: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
-    "municipal": {"label": "City / municipal (DFW) lettings, 2024-26",
-                  "lettings": 235, "p50_median_error": 0.207,
-                  "p80_under": 0.140, "median_overshoot": 0.439,
-                  "as_of": "2026-11-22 (rounds 22-29, local)"},
-    "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26",
-              "lettings": 807, "p50_median_error": 0.150,
-              "p80_under": 0.135, "median_overshoot": 0.297,
-              "as_of": "2026-11-22 (rounds 22-29, local)"},
+    "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
+                           "unit-priced lines (no lump sums or not-covered items)",
+                  "lettings": 227, "p50_median_error": 0.206,
+                  "p80_under": 0.128, "median_overshoot": 0.460,
+                  "as_of": "2026-11-29 (round 30, local)"},
+    "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
+                       "unit-priced lines (no lump sums or not-covered items)",
+              "lettings": 801, "p50_median_error": 0.145,
+              "p80_under": 0.135, "median_overshoot": 0.309,
+              "as_of": "2026-11-29 (round 30, local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
-#: in time (the share of scored lettings with m x P50 < low), m = 0.80 .. 2.00.
-#: The page's contingency guide reads it. Source: the forward run behind
-#: MARKET_ACCURACY (handoff/scratchpad/p50fix/round22/install/acc_for_ui.py);
-#: regenerate it with MARKET_ACCURACY after every data build.
+#: in time (the share of scored lettings with m x P50 < low), m = 0.80 .. 2.00,
+#: on the same eligible-line totals. The page's contingency guide reads it.
+#: Source: the forward run behind MARKET_ACCURACY; regenerate it with
+#: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7106], [0.85, 0.6468], [0.9, 0.5872], [0.95, 0.4766], [1.0, 0.3915], [1.05, 0.3191], [1.1, 0.2681], [1.15, 0.2255], [1.2, 0.2], [1.25, 0.1702], [1.3, 0.1404], [1.35, 0.1191], [1.4, 0.0979], [1.45, 0.0894], [1.5, 0.0766], [1.55, 0.0681], [1.6, 0.0596], [1.65, 0.0596], [1.7, 0.0511], [1.75, 0.0511], [1.8, 0.0511], [1.85, 0.0511], [1.9, 0.0468], [1.95, 0.0426], [2.0, 0.0383]],
-    "txdot": [[0.8, 0.8005], [0.85, 0.7373], [0.9, 0.6667], [0.95, 0.5762], [1.0, 0.5019], [1.05, 0.4102], [1.1, 0.3172], [1.15, 0.2392], [1.2, 0.1908], [1.25, 0.1351], [1.3, 0.1053], [1.35, 0.0843], [1.4, 0.0669], [1.45, 0.0533], [1.5, 0.0421], [1.55, 0.0359], [1.6, 0.0297], [1.65, 0.0211], [1.7, 0.0173], [1.75, 0.0136], [1.8, 0.0099], [1.85, 0.0099], [1.9, 0.0099], [1.95, 0.0099], [2.0, 0.0099]],
+    "municipal": [[0.8, 0.7137], [0.85, 0.6211], [0.9, 0.5374], [0.95, 0.4493], [1.0, 0.3789], [1.05, 0.3172], [1.1, 0.2643], [1.15, 0.2159], [1.2, 0.1894], [1.25, 0.1586], [1.3, 0.1278], [1.35, 0.1101], [1.4, 0.0925], [1.45, 0.0793], [1.5, 0.0793], [1.55, 0.0749], [1.6, 0.0617], [1.65, 0.0617], [1.7, 0.0617], [1.75, 0.0573], [1.8, 0.0529], [1.85, 0.0441], [1.9, 0.0352], [1.95, 0.0308], [2.0, 0.0264]],
+    "txdot": [[0.8, 0.804], [0.85, 0.7328], [0.9, 0.6542], [0.95, 0.5705], [1.0, 0.4919], [1.05, 0.4082], [1.1, 0.3196], [1.15, 0.2247], [1.2, 0.176], [1.25, 0.1323], [1.3, 0.1036], [1.35, 0.0824], [1.4, 0.0624], [1.45, 0.0537], [1.5, 0.04], [1.55, 0.0275], [1.6, 0.0237], [1.65, 0.0225], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.01], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -843,10 +847,17 @@ class ReferenceIndex:
         by_unit = collections.defaultdict(list)
         band_of = E.qty_shape.band_of
         tokens = E.item_tokens.tokens
+        # round 30 (estimate_low_bid.ELIGIBLE_FITS "refs"): a cell's members
+        # are its eligible rows only -- no lump sum, no not-covered line --
+        # as the estimator's own cells are built; nc_rows() still reads every
+        # row for the past prices shown beside a not-covered line
+        elig = "refs" in getattr(E, "ELIGIBLE_FITS", ())
         for i, (mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr) in \
                 enumerate(pool):
             if not un:
                 continue                     # as _reference_cells skips them
+            if elig and not E.eligible_line(fam, un, dn):
+                continue
             k = (fam, dn)
             f = fkc.get(k)
             if f is None:
@@ -1815,14 +1826,34 @@ class ProductionEngine:
                         and contingency_worded(it["description"], it["unit"],
                                                it["quantity"]))
             base = (el - below) if el is not None else None
+            # round 30 (FACE_VALUE_FIXED): P70 / P80 add entered amounts at
+            # face value, so a share is taken of each figure's own subtotal
+            bases = {k: (ra[f] - below) if ra.get(f) is not None else None
+                     for k, f in (("p70", "expected_low_p70"),
+                                  ("p80", "expected_low_p80"))}
             for it in pct_items:
                 if base and base > 0:
                     it["amount"] = round(it["amount_pct"] / 100.0 * base, 2)
                     it["owner_fixed"] = True
                     it["amount_from_pct"] = {"pct": it["amount_pct"],
                                              "base": round(base, 2)}
+                    for k, b in bases.items():
+                        if b and b > 0:
+                            it["amount_from_pct"]["base_" + k] = b
         r = E.estimate(self.tab, items, bidders["n"], q["market"], to_year,
                        target)
+        if pct_items and getattr(E, "FACE_VALUE_FIXED", False):
+            for k, f, ct in (("p70", "expected_low_p70", "complete_total_p70"),
+                             ("p80", "expected_low_p80", "complete_total_p80")):
+                if r.get(f) is None:
+                    continue
+                adj = sum(it["amount_from_pct"]["pct"] / 100.0
+                          * it["amount_from_pct"]["base_" + k] - it["amount"]
+                          for it in pct_items
+                          if (it.get("amount_from_pct") or {}).get("base_" + k))
+                r[f] += adj
+                if r.get(ct) is not None:
+                    r[ct] += adj
         if not q["auto"]:
             tot = (r.get("market_total") or 0.0) + \
                 (r.get("fixed_total") or 0.0)
@@ -2138,7 +2169,9 @@ class ProductionEngine:
             "lowconf_label": c["lowconf_label"],
             "allowance_like": c["allowance_like"],
             "owner_set_like": c["owner_set_like"],
-            "amount_missing": bool(status == "priced"
+            # round 30: an owner-set-like line with no amount is unpriced
+            # (lump sums read no reference cell any more); still say so
+            "amount_missing": bool(status in ("priced", "unpriced")
                                    and c["owner_set_like"]),
             "status": status,
             "market_unit_price": price if status == "priced" else None,
@@ -2272,7 +2305,10 @@ class ProductionEngine:
                 warns.append({"level": "severe", "code": "allowance_missing",
                               "text": ALLOWANCE_MISSING})
         elif status == "unpriced":
-            if not (it.get("quantity") or 0) > 0:
+            if c["owner_set_like"]:
+                warns.append({"level": "severe", "code": "allowance_missing",
+                              "text": ALLOWANCE_MISSING})
+            elif not (it.get("quantity") or 0) > 0:
                 warns.append({"level": "severe",
                               "text": "no quantity: not priced"})
             else:

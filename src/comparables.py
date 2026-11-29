@@ -61,6 +61,12 @@ K_MAIN, O_MIN = 5, 0.10
 # confirmation (Registration 5) passes; off = production.
 MUNI_REMOVAL_IDENTITY = False
 
+# Round 30 (estimate_low_bid.ELIGIBLE_FITS "cmp", set by comparables_pools):
+# a candidate's size is its winner's ELIGIBLE subtotal (no lump sums, no
+# not-covered lines, no owner-set money), those lines are never matched, and
+# beta reads eligible lines only.  Off = production before round 30.
+ELIGIBLE = False
+
 
 def tokens(desc, market=None):
     """The registered line identity: item_tokens without the removal flag
@@ -212,9 +218,10 @@ def ols_within(groups):
     return (sxy / sxx if sxx > 0 else None), n
 
 
-def prepare(rows, avail, market, clean, never, min_items):
+def prepare(rows, avail, market, clean, never, min_items, E=None):
     """Candidates, identities and postings of one market, from `rows` (a
-    price pool) and `avail` (availability dates)."""
+    price pool) and `avail` (availability dates).  E (estimate_low_bid):
+    the round-30 line eligibility when ELIGIBLE is on."""
     lets = build_lettings(rows, market)
     el = sorted(pk for pk, d in lets.items()
                 if eligible(d, min_items) and avail.get(pk, never) != never)
@@ -233,12 +240,18 @@ def prepare(rows, avail, market, clean, never, min_items):
         nonls = 0.0
         for fam, un, sz, q, u, dn, yr in win_rows[pk]:
             t = tokens(dn, market)
-            iid = ident.setdefault((t, un), len(ident)) if (t and un) else -1
             isls = (un or "").upper() in LS_UNITS
-            if not isls:
+            el = True
+            if ELIGIBLE and E is not None:        # round 30
+                k_ = (fam, un, sz, qty_shape.band_of(q), dn)
+                el = (E.eligible_line(fam, un, dn) and not E.is_owner_fixed(
+                    d["prices"].get(k_, ()), fam, un, dn))
+            iid = (ident.setdefault((t, un), len(ident))
+                   if (t and un and el) else -1)
+            if (el if ELIGIBLE else not isls):
                 nonls += q * u
             lines.append({"iid": iid, "unit": un, "q": q, "u": u,
-                          "rm": removal_only(dn), "ls": isls})
+                          "rm": removal_only(dn), "ls": isls, "el": el})
         low = d["bt"][next(iter(d["win"]))]
         county, ptype = txa.get(pk, ("", "")) if market == "txdot" else ("", "")
         wt = wtm.get(pk, "(blank)") if market == "municipal" else ptype
@@ -523,7 +536,7 @@ class Pool:
     for a schedule dated D only if its own date is before D."""
 
     def __init__(self, rows, avail, market, clean, E):
-        P = prepare(rows, avail, market, clean, E.NEVER, E.MIN_SCHEDULE_ITEMS)
+        P = prepare(rows, avail, market, clean, E.NEVER, E.MIN_SCHEDULE_ITEMS, E)
         self.market = market
         self.ctx = Ctx(P)
         self.bg = BetaGamma(P["L"])

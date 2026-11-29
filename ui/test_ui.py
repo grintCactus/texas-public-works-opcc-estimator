@@ -458,9 +458,11 @@ class OwnerSet(unittest.TestCase):
                                base["headline"]["p50"], places=6)
 
     def test_allowance_without_amount_is_flagged(self):
+        # round 30: a lump sum reads no reference cell, so an allowance with
+        # no amount is not priced from other projects; it is still flagged
         r = self._with(None)
         ln = r["lines"][-1]
-        self.assertEqual(ln["status"], "priced")
+        self.assertEqual(ln["status"], "unpriced")
         self.assertTrue(ln["allowance_like"])
         self.assertIn("allowance_missing", {a["code"] for a in r["alerts"]})
 
@@ -680,8 +682,10 @@ class References(unittest.TestCase):
         self.assertIn("Generic match", rr["warning"])
 
     def test_endpoint_and_export(self):
+        # round 30: r1 (mobilization, LS) is the preparer's line now; r2 is
+        # the first unit-priced line
         st, body = api("POST", "/api/references",
-                       {"request": self.creek_req, "row_id": "r1"})
+                       {"request": self.creek_req, "row_id": "r2"})
         self.assertEqual(st, 200)
         self.assertIn("derivation", body)
         st, _ = api("POST", "/api/references", {"request": self.creek_req})
