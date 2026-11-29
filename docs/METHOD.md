@@ -522,6 +522,40 @@ A public municipal letting of 2026-04-16: a water-line crossing with 7 bidders. 
 
 **Adoption rule v4** (`handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`). The primary score is T1, the mean |ln(P50 ÷ eligible-line low bid)|. Track T: T1 significantly lower; P50 median error no more than 0.5 point worse; the matched-80% overshoot no more than 1 point worse; the mean capped line error E1 not significantly worse and the line dollar error no more than 2% worse. Track U: E1 significantly lower with the totals not significantly worse. Both: the P80 floor (at most 20% under, per year at most max(20%, B + 3 points)) and the other market not significantly worse.
 
+### 2.15 Size match and the semantic same-item tier (2026-11-29, this working copy only)
+
+**`SIZE_MATCH`** (agent size, on, city lines of the size-driven families: water, sanitary and storm pipe, encasement, pipe bursting, box culvert, water and sewer services, valves and hydrants, valve assemblies, manholes, concrete and asphalt pavement, flexible base, subgrade stabilization).
+- A line's size is the parser's size_in.
+- In the word tiers and in the comparables' line transfer, earlier lettings of the same size, or of an unstated size, come first.
+- When a tier has only other sizes, each is carried to the line's size by (line size ÷ its size)^k. k is F1's forward size slope for the family and unit.
+- Band and family cells are carried from their median size the same way.
+- No word cell is re-keyed.
+
+City T1 0.2647 → 0.2579, P70 median deviation 29.7% → 27.0%, E1 0.4816 → 0.4798; TxDOT identical.
+
+**`SEMANTIC_SAME`** (agents ai and sem2, on since 2026-11-29 by the owner's decision, city lines).
+- **When it applies.** A line that no word-match tier prices (same item, token tier, closely similar item) is priced before the band, family and size tiers.
+- **Source.** The price comes from the K = 3 earlier descriptions of the same unit whose embedding is closest to the line's own, at cosine 0.75 or more.
+- **The model.** The embeddings come from a local open-source text model, BAAI/bge-small-en-v1.5 (MIT licence), run on the CPU with onnxruntime (`src/semantic_embed.py`).
+  - The model has never seen a price, and nothing leaves the machine.
+  - Its tokenizer is a plain-Python copy, checked token for token against the reference library on all 35,750 panel descriptions.
+- **Guards.** The removal-only and abandonment-only flags must agree; stated sizes must share one; stated installation methods must agree.
+- **Price.**
+  - It is the median of those descriptions' per-letting median bids.
+  - Each is escalated from its own year and adjusted for quantity by clip((q ÷ q_letting)^β, 0.5, 2), with the comparables' β.
+  - With fewer than 5 lettings it is blended in log terms with the price the other tiers give (w = n ÷ (n + 1)).
+- **Tiers and B80.** The price key `semantic_same` has its own tier, `sem`, in `TIER_FACTORS`. B80 and the thin-price blends run with the switch off.
+- **Files.** All are local and not versioned:
+  - the model: `models/bge-small-en-v1.5/`;
+  - every panel description and its vector: `data/clean/semantic_desc_index.json` and `semantic_desc_vectors.npy`. Rebuild them with `python -B src/semantic_embed.py build` after a data build.
+- **New schedules.** A new schedule's description that the index lacks is folded as desc_norm and, failing that, embedded on the spot (300 lines take well under a second). Without the model, the tier is skipped and the line keeps its other price.
+- **Effect** on the size-match base (rule v4, 227 city lettings):
+  - unit prices: E1 0.4798 → 0.4641 (significant), line dollar error −10.0%;
+  - totals: T1 0.2579 → 0.2551 (not significant), P50 median error 18.3% → 18.2%;
+  - P80 under 36 → 29;
+  - but the P70 median deviation 27.0% → 29.7% and the P80 deviation 36.1% → 38.8%. This is a level effect: the forward centring rises about 2% because the 2020–21 lettings' ratios fall with the `sem` tier factor.
+  - TxDOT is identical.
+
 ## 3. Why this model and not another
 
 Only reasons found in the project's records are given. Where something was never tested, this is said.

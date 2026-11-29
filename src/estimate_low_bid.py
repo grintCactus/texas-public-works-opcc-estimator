@@ -133,6 +133,7 @@ import comparables  # noqa: E402
 import coverage as coverage_rule  # noqa: E402  (src/coverage.py, the "not covered" rule)
 import item_tokens  # noqa: E402
 import qty_shape  # noqa: E402
+import semantic_embed  # noqa: E402  (src/semantic_embed.py: the local text model of SEMANTIC_SAME)
 
 assert hasattr(coverage_rule, "uncovered_class"), (
     "src/coverage.py is shadowed by another module named 'coverage'")
@@ -617,6 +618,15 @@ SM_SIZE_FAMILIES = ("water_pipe", "sanitary_pipe", "storm_pipe", "encasement", "
                     "conc_pavement", "asphalt_pavement", "flex_base", "subgrade_stab")
 SIZE_MATCH_SETTINGS["families"] = SM_SIZE_FAMILIES
 SIZE_MATCH = dict(SIZE_MATCH_SETTINGS)   # ON since 2026-11-29 (agent size's SM_PFB, local)
+# AGENT AI / SEM2 (handoff/scratchpad/p50fix/agent_ai/PREREGISTRATION.md, agent_sem2/PREREGISTRATION.md):
+# SEMANTIC_SAME, a "semantic same item" tier before the band / family / size tiers (_semantic_same): None = off,
+# else a dict {"emb": .npy of L2-normalised description vectors, "index": .json list of the desc_norm they belong
+# to (both relative to CLEAN unless absolute), "thr": cosine, "K": descriptions, "guard": "size_method" |
+# "size_method_numbers", "qadj": bool, "n_thin": 5, "k": 1.0, "markets": ("municipal",)}
+SEMANTIC_SAME_SETTINGS = {"emb": "semantic_desc_vectors.npy", "index": "semantic_desc_index.json",
+                          "thr": 0.75, "K": 3, "guard": "size_method", "qadj": True, "n_thin": 5,
+                          "k": 1.0, "markets": ("municipal",)}
+SEMANTIC_SAME = dict(SEMANTIC_SAME_SETTINGS)   # ON since 2026-11-29 (owner's decision; agent sem2, local)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
@@ -810,7 +820,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
                  round16_c_b80=False,
                  round18_x1=False, round18_x1_b80=False,
                  close_first=True, fallback_close=True, blend_thin=True,
-                 tier_factors=True):
+                 tier_factors=True, semantic_same=True):
     """Run a block under another combination of the switches; the defaults
     are production's.
     coverage_scope=False: the full-total scope before 2026-11-20 (every line
@@ -853,6 +863,9 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
     old22 = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
     old31 = g["TIER_FACTORS"]
     g["TIER_FACTORS"] = dict(TIER_FACTORS_SETTINGS) if tier_factors else None
+    old_sem = g["SEMANTIC_SAME"]
+    g["SEMANTIC_SAME"] = (dict(SEMANTIC_SAME_SETTINGS) if semantic_same
+                          else None)
     g["BLEND_THIN"] = dict(BLEND_THIN_SETTINGS) if blend_thin else None
     g["CLOSE_FIRST"] = dict(CLOSE_FIRST_SETTINGS) if close_first else None
     g["FALLBACK_CLOSE"] = (dict(FALLBACK_CLOSE_SETTINGS) if fallback_close
@@ -902,6 +915,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
         g["CLAMP_ABOVE_TOP_BIN"] = old18
         g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
         g["TIER_FACTORS"] = old31
+        g["SEMANTIC_SAME"] = old_sem
 
 
 class SizeCells:
@@ -1521,6 +1535,8 @@ def production_b():
     g["BLEND_THIN"] = None                          # round 29
     old31 = g["TIER_FACTORS"]
     g["TIER_FACTORS"] = None                        # round 31
+    old_ai = g["SEMANTIC_SAME"]
+    g["SEMANTIC_SAME"] = None                       # SEMANTIC_SAME
     for n in B_RULE_SWITCHES:
         g[n] = False
     cmp_mod.MUNI_REMOVAL_IDENTITY = False
@@ -1543,6 +1559,7 @@ def production_b():
         item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY = old_ab
         g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old22
         g["TIER_FACTORS"] = old31
+        g["SEMANTIC_SAME"] = old_ai
 
 
 class GuardPath:
@@ -1865,6 +1882,17 @@ class Tables:
             self.tok_kind = _FwdKind(cc["tok"], "tok", 2, avail)
             self.tok_inv_all = cc["tok_inv_all"]
             self.close_D = "9999-12-31"
+        # SEMANTIC_SAME: every description cell's earlier lettings, read
+        # like the same-item tier (no date cut)
+        self.sem_kind = None
+        if SEMANTIC_SAME:
+            self.sem_kind = _FwdKind(_desc_cells(pool_c), "desc", 1, avail)
+            if not getattr(self, "close_D", None):
+                self.close_D = "9999-12-31"
+            if _sem_index() is None:
+                self.notes.append("semantic description vectors absent (%s): "
+                                  "no semantic tier" % ", ".join(
+                                      os.path.basename(p) for p in _sem_files()))
         # P_L (round 13): the market levels over every letting (forward
         # reads still stop before the schedule's own bid date)
         self.market_level = (MarketLevel(_reference_cells(pool),
@@ -2085,13 +2113,16 @@ def _blend_thin(cf, tab, family, unit, quantity, size_bucket, to_year, market,
     if mks and (market or "").strip().lower() not in mks:
         return
     g = globals()
-    old = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"])
+    old = (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"],
+           g["SEMANTIC_SAME"])
     g["CLOSE_FIRST"] = g["FALLBACK_CLOSE"] = g["BLEND_THIN"] = None
+    g["SEMANTIC_SAME"] = None                  # SEMANTIC_SAME: classic stays production's
     try:
         cls = item_market_price(tab, family, unit, quantity, size_bucket,
                                 to_year, market, description, size_in)
     finally:
-        g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"] = old
+        (g["CLOSE_FIRST"], g["FALLBACK_CLOSE"], g["BLEND_THIN"],
+         g["SEMANTIC_SAME"]) = old
     pc = cls.get("price")
     p0 = cf["out"].get("price")
     if not pc or pc <= 0 or not p0 or p0 <= 0:
@@ -2305,6 +2336,203 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
                        if qadj else ""))}
 
 
+_SEM = {}
+
+
+def _sem_files():
+    cfg = SEMANTIC_SAME
+    return tuple(p if os.path.isabs(p) else os.path.join(CLEAN, p)
+                 for p in (cfg["emb"], cfg["index"]))
+
+
+def _sem_index():
+    """SEMANTIC_SAME: the description vectors and their index, loaded once
+    per file pair (None when either file is missing: the tier is off);
+    per-unit matrices and guards memoised."""
+    key = _sem_files()
+    if key in _SEM:
+        return _SEM[key]
+    if not (os.path.exists(key[0]) and os.path.exists(key[1])):
+        _SEM[key] = None
+        return None
+    import json as _json
+    import numpy as _np
+    with open(key[1], encoding="utf-8") as f_:
+        descs = _json.load(f_)
+    E_ = _np.load(key[0])
+    assert E_.shape[0] == len(descs), (E_.shape, len(descs))
+    si = _SEM[key] = {"np": _np, "E": E_,
+                      "row": {d_: i_ for i_, d_ in enumerate(descs)},
+                      "unit": {}, "guard": {}}
+    return si
+
+
+def _sem_guard(si, d):
+    g_ = si["guard"].get(d)
+    if g_ is None:
+        g_ = si["guard"][d] = (
+            item_tokens.removal_only(d), item_tokens.abandon_only(d),
+            item_tokens.sizes(d, "in_ft"), item_tokens.method(d),
+            item_tokens.numbers(item_tokens.tokens(d)))
+    return g_
+
+
+def _sem_ok(a, b, numbers=False):
+    """The identity guards: removal / abandonment flags equal; stated sizes
+    share one; stated methods agree; (numbers) dimension numbers share one."""
+    if a[0] != b[0] or a[1] != b[1]:
+        return False
+    if a[2] and b[2] and not (a[2] & b[2]):
+        return False
+    if a[3] and b[3] and a[3] != b[3]:
+        return False
+    if numbers and a[4] and b[4] and not (a[4] & b[4]):
+        return False
+    return True
+
+
+def _desc_cells(rows):
+    """SEMANTIC_SAME: per (desc_norm, unit), per letting: (median price,
+    median quantity, year, owner), grouped by (cell, letting, year) as
+    _reference_cells groups."""
+    st = {}
+    for mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr in rows:
+        if not un or not dn:
+            continue
+        g_ = st.get(((dn, un), pk, yr))
+        if g_ is None:
+            g_ = st[((dn, un), pk, yr)] = ([], [], ow)
+        g_[0].append(u)
+        if q is not None:
+            g_[1].append(q)
+    out = {}
+    for (key, pk, yr), (us, qs, ow) in st.items():
+        out.setdefault(key, {}).setdefault(pk, []).append(
+            (statistics.median(us), statistics.median(qs) if qs else None,
+             _year(yr), ow))
+    return out
+
+
+def _semantic_same(tab, description, unit, quantity, to_year, market):
+    """SEMANTIC_SAME: {out, why} pricing a line from the K most similar
+    earlier descriptions of its unit, or None (the tiers).  Forward tables
+    cut at their date D; published tables at close_D (none).  A description
+    the stored index lacks (a NEW schedule's, as written) is folded as the
+    parser's desc_norm ends; if the index still lacks it the local model
+    embeds it, and without the model the tier is skipped."""
+    cfg = SEMANTIC_SAME
+    kind = getattr(tab, "sem_kind", None)
+    D = getattr(tab, "D", None) or getattr(tab, "close_D", None)
+    if kind is None or not D or not to_year:
+        return None
+    si = _sem_index()
+    if si is None:
+        return None
+    np_ = si["np"]
+    dn = (description or "").strip()
+    i = si["row"].get(dn)
+    if i is None:
+        dn = _fold_desc(description)
+        i = si["row"].get(dn)
+    if i is not None:
+        v_ = si["E"][i]
+    else:
+        v_ = semantic_embed.vectors_for([dn]).get(dn) if dn else None
+        if v_ is None:
+            return None
+    u_ = si["unit"].get(unit)
+    if u_ is None:
+        lst = sorted(k[0] for k in kind.c if k[1] == unit and k[0] in si["row"])
+        u_ = si["unit"][unit] = (
+            lst, si["E"][[si["row"][x] for x in lst]] if lst else None)
+    lst, M = u_
+    if not lst:
+        return None
+    sv = M @ v_
+    thr = cfg.get("thr", 0.80)
+    idx = np_.nonzero(sv >= thr)[0]
+    idx = idx[np_.argsort(-sv[idx], kind="stable")]
+    ga = _sem_guard(si, dn)
+    nums = cfg.get("guard") == "size_method_numbers"
+    K = cfg.get("K", 3)
+    sel = []
+    for j in idx:
+        c = lst[j]
+        if not _sem_ok(ga, _sem_guard(si, c), nums):
+            continue
+        obs = kind.obs((c, unit), D)
+        if not obs:
+            continue
+        sel.append((float(sv[j]), c, obs))
+        if len(sel) >= K:
+            break
+    if not sel:
+        return None
+    qadj = cfg.get("qadj", True)
+    beta = _close_beta(tab, market) if qadj else 0.0
+    vals, ys, lets = [], [], set()
+    for sc, c, obs in sel:
+        for dt, pk, pr, q, yr in obs:
+            if not pr or pr <= 0:
+                continue
+            esc = escalation(tab, yr, to_year, market) if yr else None
+            f = (esc or {}).get("factor") or 1.0
+            if qadj and q and q > 0 and quantity and quantity > 0:
+                f *= min(2.0, max(0.5, (quantity / q) ** beta))
+            vals.append(pr * f)
+            lets.add(pk)
+            if yr:
+                ys.append(yr)
+    if not vals:
+        return None
+    n = len(lets)
+    return {"out": {"price_key": "semantic_same",
+                    "price": statistics.median(vals), "n_projects": n,
+                    "usable": ("yes" if n >= 5 else "thin" if n >= 3
+                               else "no"),
+                    "semantic_min_cos": round(sel[-1][0], 4),
+                    "semantic_cells": [[c, round(sc, 4)] for sc, c, _ in sel],
+                    "qty_band": qty_shape.band_of(quantity),
+                    "vintage_year": (sum(ys) / len(ys)) if ys else None,
+                    "semantic_beta": beta if qadj else None,
+                    "semantic_lets": sorted(lets)},
+            "why": ("semantic same item (description cosine >= %.2f, %d "
+                    "description(s)): %d earlier letting(s), each escalated "
+                    "from its own year%s" % (
+                        thr, len(sel), n,
+                        ", quantity-adjusted" if qadj else ""))}
+
+
+def _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year,
+               market, description, size_in):
+    """SEMANTIC_SAME: a thin semantic price (n < n_thin) blended with the
+    price the tiers give the line with SEMANTIC_SAME off (BLEND_THIN's rule)."""
+    cfg = SEMANTIC_SAME
+    n = sm["out"].get("n_projects") or 0
+    if n >= cfg.get("n_thin", 5):
+        return
+    g = globals()
+    old = g["SEMANTIC_SAME"]
+    g["SEMANTIC_SAME"] = None
+    try:
+        cls = item_market_price(tab, family, unit, quantity, size_bucket,
+                                to_year, market, description, size_in)
+    finally:
+        g["SEMANTIC_SAME"] = old
+    pc, p0 = cls.get("price"), sm["out"].get("price")
+    if not pc or pc <= 0 or not p0 or p0 <= 0:
+        return
+    k = cfg.get("k", 1.0)
+    w = n / (n + k)
+    sm["out"]["price"] = math.exp(w * math.log(p0) + (1 - w) * math.log(pc))
+    sm["out"]["blend"] = {"w_semantic": w, "semantic_price": p0,
+                          "classic_price": pc,
+                          "classic_key": cls.get("price_key"),
+                          "classic_n": cls.get("n_projects")}
+    sm["why"] += "; blended with the %s price (weight %.2f)" % (
+        cls.get("price_key"), 1 - w)
+
+
 def _r13_level(tab, out, kind, key, fk, market):
     """P_L (MUNI_TXDOT_LEVEL; round 13): a priced municipal line from a
     "band" cell or a "fam" cell (the family cell, the substituted or unsized
@@ -2459,6 +2687,20 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 out.update(cf["out"])
                 out["why"].append(cf["why"])
                 return out
+
+    # SEMANTIC_SAME: the semantic same item, before the family-based tiers
+    # (band / family / size)
+    if SEMANTIC_SAME and qb0 and unit \
+            and getattr(tab, "sem_kind", None) is not None \
+            and (market or "").strip().lower() in SEMANTIC_SAME.get(
+                "markets", ("municipal",)):
+        sm = _semantic_same(tab, description, unit, quantity, to_year, market)
+        if sm is not None:
+            _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year,
+                       market, description, size_in)
+            out.update(sm["out"])
+            out["why"].append(sm["why"])
+            return out
 
     # Tier 1: the band-keyed reference, where it has >= 2 lettings behind it.
     # Priced from other lettings' items in the SAME quantity band rather than
@@ -4197,6 +4439,8 @@ class _ForwardDiscount:
 def tier_of(price_key):
     """Round 31: the pricing tier of a line's price key."""
     pk = price_key or ""
+    if pk.startswith("semantic"):
+        return "sem"                         # SEMANTIC_SAME
     if pk.startswith("token_close"):
         return "close"
     if pk.startswith("token_near"):
@@ -4616,6 +4860,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     cov = collections.Counter()
     cov["reference_rebuild_mismatch"] = _check_reference_cells(tab, cells)
     kinds = _forward_kinds(cells, avail)
+    sem_kind = (_FwdKind(_desc_cells(pool_c), "desc", 1, avail)
+                if SEMANTIC_SAME else None)          # SEMANTIC_SAME
     lets = collections.defaultdict(
         lambda: {"bt": collections.defaultdict(float), "win": set(),
                  "sched": {}, "mk": "", "rows": collections.defaultdict(list),
@@ -4710,6 +4956,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.tok_kind = kinds["tok"]          # rounds 22-24: _close_first
             ft.tok_sz = tok_sz                  # agent size: SIZE_MATCH
             ft.tok_inv_all = cells.get("tok_inv_all")
+            ft.sem_kind = sem_kind               # SEMANTIC_SAME
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
@@ -6522,6 +6769,26 @@ def _selftest():
     chk("40 tier factors: on in production (letting level, municipal)",
         (TIER_FACTORS["level"], tuple(TIER_FACTORS["markets"])),
         ("letting", ("municipal",)))
+
+    # 41. SEMANTIC_SAME: its own tier; the identity guards; on in production
+    chk("41 semantic tier: its own tier for TIER_FACTORS",
+        (tier_of("semantic_same"), tier_of("token_close")), ("sem", "close"))
+
+    def g41(d):
+        return (item_tokens.removal_only(d), item_tokens.abandon_only(d),
+                item_tokens.sizes(d, "in_ft"), item_tokens.method(d),
+                item_tokens.numbers(item_tokens.tokens(d)))
+    chk("41 semantic guards: sizes and methods agree; removal and "
+        "abandonment stay themselves",
+        (_sem_ok(g41("8 in water line"), g41("8 in water main")),
+         _sem_ok(g41("8 in water line"), g41("24 in water line")),
+         _sem_ok(g41("8 in water line by bore"), g41("8 in water line open cut")),
+         _sem_ok(g41("remove 8 in water line"), g41("8 in water line")),
+         _sem_ok(g41("abandon 8 in water line"), g41("remove 8 in water line"))),
+        (True, False, False, False, False))
+    chk("41 semantic tier: on in production, city lines only",
+        (bool(SEMANTIC_SAME), tuple(SEMANTIC_SAME["markets"]),
+         SEMANTIC_SAME["thr"]), (True, ("municipal",), 0.75))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

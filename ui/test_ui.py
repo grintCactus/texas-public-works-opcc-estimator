@@ -639,7 +639,7 @@ class References(unittest.TestCase):
         run()
         self.assertIn("close", kinds)
         with E.pricing_rule(close_first=False, fallback_close=False,
-                            muni_cells=False):
+                            muni_cells=False, semantic_same=False):
             run()
         self.assertEqual(kinds, {"tok", "band", "fam", "close"})
 
@@ -653,6 +653,36 @@ class References(unittest.TestCase):
                     self.assertIn(x["key"], public)
                     self.assertNotIn(x["key"], other)
                     self.assertLess(x["date"], req["bid_date"])
+
+    def test_semantic_lines_reproduce_their_price(self):
+        """SEMANTIC_SAME: descriptions no word tier knows (typed as written,
+        not in the panel) are priced from earlier items with the same
+        meaning; their references reproduce the price to the last bit and
+        list only public projects bid before the bid date.  Skipped without
+        the local text model or the description vectors."""
+        E = ep._E()
+        if not (getattr(E, "SEMANTIC_SAME", None)
+                and E.semantic_embed.available()
+                and E._sem_index() is not None):
+            self.skipTest("no local text model or description vectors")
+        req = {"market": "municipal", "n_bidders": 4,
+               "bid_date": "2026-03-02", "work_type": "",
+               "items": [item("Install 6 ft cedar privacy fence", "LF", 450, 1),
+                         item("8 inch HDPE force main by horizontal "
+                              "directional drill", "LF", 600, 2)]}
+        r = ENG.estimate(req)
+        self.assertEqual([ln.get("price_key") for ln in r["lines"]],
+                         ["semantic_same", "semantic_same"])
+        public, _other = public_keys()
+        for it in req["items"]:
+            rr = ENG.references(req, it["row_id"])
+            rep = rr["reproduced"]
+            self.assertEqual(rr["kind"], "close")
+            self.assertTrue(rep["rows_match"], rep)
+            self.assertTrue(rep["price_match"], rep)
+            for x in rr["references"]:
+                self.assertIn(x["key"], public)
+                self.assertLess(x["date"], req["bid_date"])
 
     def test_top_three_are_ranked_first(self):
         rr = ENG.references(self.hw_req, self.hw[2]["row_id"])

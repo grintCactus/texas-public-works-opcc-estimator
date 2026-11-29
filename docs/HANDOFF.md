@@ -9,6 +9,14 @@ Written 2026-11-21 and updated 2026-11-23 for whoever maintains this project nex
 - **The owner's measure since 2026-11-29.** P50 / P80 are judged on the total of the eligible lines (no lump sums, no not-covered items), every coefficient is fitted without those lines, and unit-price accuracy counts too. Rule v4: `handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`; scorer `handoff/scratchpad/p50fix/round30/score/r30_score.py`; method: `docs/METHOD.md` section 2.14.
 - **Installed tonight.** Round 30 (`ELIGIBLE_FITS`, `SCOPE_UNIT_LINES` on, `FACE_VALUE_FIXED`) and round 31 (`TIER_FACTORS`, city only). New calibration files: `competition_discount_eligible.csv`, `index_eligible.csv`, `estimator_tier_factors.csv` (written by `calibrate_forward(write=True)`). Forward accuracy on the eligible lines: city P50 median error 18.5%, P80 under 15.9% (36 of 227), median overshoot 45.1%; TxDOT 14.5%, 13.5%, 30.9%.
 - **Report.** `reports/overnight_2026-11-29.md`.
+- **Local only, after the publish (2026-11-29).** The owner asked that nothing after round 31 be uploaded. This working copy adds:
+  - `SIZE_MATCH` (agent size);
+  - `SEMANTIC_SAME`, the semantic same-item tier (agent sem2's SEM75, the owner's decision): `docs/METHOD.md` 2.15, `docs/HISTORY.md`.
+- **What the semantic tier needs.** All of it is local and not versioned:
+  - the local text model in `models/bge-small-en-v1.5/`;
+  - `data/clean/semantic_desc_index.json` and `semantic_desc_vectors.npy` (rebuild with `python -B src/semantic_embed.py build` after a data build).
+  - Without them the tier is skipped.
+- **Known answer of this working copy** (the fixture below; municipal, 5 bidders, 2025-03-10): P50 $685,803.49, P70 $789,377.75, P80 $894,000.00.
 
 ## Current evaluation scope
 

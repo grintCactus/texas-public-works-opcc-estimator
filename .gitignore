@@ -35,3 +35,6 @@ deploy/bundle/
 deploy/tools/trace_production.json
 deploy/tools/assemble_report.json
 deploy/tools/scrub_parse_bidtabs.json
+
+# Local text-embedding model for the semantic same-item tier (src/semantic_embed.py; ~130 MB)
+/models/

@@ -77,19 +77,20 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: (lump sums, not-covered lines and owner-set money out of both sides),
 #: municipal 2024-26 and TxDOT 2023-26 (bidder count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
-#: code's forward run (round30/install/fwd_installed.json = agent_size SM_PFB, reproduced by the install).
+#: code's forward run (p50fix/sem_install/fwd_installed_sem.json = agent sem2's SEM75 on the size-match base,
+#: reproduced by the install record for record).
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 227, "p50_median_error": 0.183,
-                  "p80_under": 0.159, "median_overshoot": 0.438,
-                  "as_of": "2026-11-29 (rounds 30-31 + size match, local)"},
+                  "lettings": 233, "p50_median_error": 0.182,
+                  "p80_under": 0.124, "median_overshoot": 0.442,
+                  "as_of": "2026-11-29 (rounds 30-31 + size match + semantic tier, local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 801, "p50_median_error": 0.145,
               "p80_under": 0.135, "median_overshoot": 0.309,
-              "as_of": "2026-11-29 (rounds 30-31 + size match, local)"},
+              "as_of": "2026-11-29 (rounds 30-31 + size match + semantic tier, local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -98,7 +99,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7709], [0.85, 0.6784], [0.9, 0.5815], [0.95, 0.511], [1.0, 0.3877], [1.05, 0.348], [1.1, 0.3084], [1.15, 0.2467], [1.2, 0.207], [1.25, 0.163], [1.3, 0.1542], [1.35, 0.1366], [1.4, 0.1145], [1.45, 0.0837], [1.5, 0.0749], [1.55, 0.0705], [1.6, 0.0573], [1.65, 0.0485], [1.7, 0.0485], [1.75, 0.0485], [1.8, 0.0485], [1.85, 0.0485], [1.9, 0.0396], [1.95, 0.0308], [2.0, 0.022]],
+    "municipal": [[0.8, 0.7296], [0.85, 0.6524], [0.9, 0.5451], [0.95, 0.4549], [1.0, 0.3863], [1.05, 0.3348], [1.1, 0.2704], [1.15, 0.2361], [1.2, 0.1845], [1.25, 0.1459], [1.3, 0.1245], [1.35, 0.0987], [1.4, 0.0901], [1.45, 0.0815], [1.5, 0.073], [1.55, 0.0687], [1.6, 0.0644], [1.65, 0.0601], [1.7, 0.0515], [1.75, 0.0515], [1.8, 0.0429], [1.85, 0.0343], [1.9, 0.0343], [1.95, 0.03], [2.0, 0.03]],
     "txdot": [[0.8, 0.804], [0.85, 0.7328], [0.9, 0.6542], [0.95, 0.5705], [1.0, 0.4919], [1.05, 0.4082], [1.1, 0.3196], [1.15, 0.2247], [1.2, 0.176], [1.25, 0.1323], [1.3, 0.1036], [1.35, 0.0824], [1.4, 0.0624], [1.45, 0.0537], [1.5, 0.04], [1.55, 0.0275], [1.6, 0.0237], [1.65, 0.0225], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.01], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -899,6 +900,12 @@ class ReferenceIndex:
 
     def members(self, kind, key):
         """Row indices of one cell."""
+        if kind == "desc":
+            # SEMANTIC_SAME: one description of one unit (the estimator's
+            # _desc_cells over the same eligible rows)
+            dn, un = key
+            return [i for i in self.by_unit.get(un, ())
+                    if self.rows[i][9] == dn]
         if kind == "tok":
             t, un, bd = key
             return [i for i in self.by_unit.get(un, ())
@@ -2240,6 +2247,12 @@ class ProductionEngine:
                 basis += " · other quantities, adjusted for quantity"
             if t.get("blend"):
                 basis += " · few projects, so blended with the usual price"
+        elif pk == "semantic_same":
+            # SEMANTIC_SAME: earlier items a local text model reads as the
+            # same item (descriptions with the same meaning)
+            basis = "Priced from items with the same meaning in earlier projects%s" % ev
+            if t.get("blend"):
+                basis += " · few projects, so blended with the usual price"
         elif pk == "token_jaccard":
             basis = "Priced from similarly worded items%s" % ev
             if t.get("token_exact_rule"):
@@ -2941,6 +2954,9 @@ class ProductionEngine:
                   "token_near_other_band"):           # rounds 22-24
             return self._references_close(base, t, it, market, to_year, D,
                                           target, s50, tail, money)
+        if pk == "semantic_same":                     # SEMANTIC_SAME
+            return self._references_sem(base, t, it, market, to_year, D,
+                                        target, s50, tail, money)
         cell = self.trace_cell(t, it, market)
         if cell is None:
             return dict(base, special="no_cell", text=(
@@ -3250,6 +3266,129 @@ class ProductionEngine:
                     reproduced={"published_cell_price": None,
                                 "cell_price_from_rows": close_price,
                                 "rows_match": ok_close and ok_price,
+                                "price": price, "trace_price": tp,
+                                "price_match": ok_price},
+                    market_unit_price=tp, p50_unit_price=p50_unit,
+                    references=refs, hidden_later=later,
+                    hidden_undated=undated)
+
+    def _references_sem(self, base, t, it, market, to_year, D, target, s50,
+                        tail, money):
+        """SEMANTIC_SAME: the references of a line priced from the earlier
+        descriptions a local text model reads as the same item (cosine at
+        or above the threshold, at most K of them, same unit): their
+        lettings' median bids, each escalated from its own year and adjusted
+        for quantity, whose median reproduces the price (blended with the
+        usual price when few projects bid them). Shown as a closely similar
+        item, as the page shows the word-match tiers."""
+        E = _E()
+        unit = it.get("unit") or ""
+        cells = [(c, cs) for c, cs in t.get("semantic_cells") or []]
+        used = set(t.get("semantic_lets") or [])
+        beta = t.get("semantic_beta")
+        qadj = beta is not None
+        q0 = _f(it.get("quantity"), 0.0) or 0.0
+        esc_cache, vals, ents, seen = {}, [], [], set()
+        for c, _cs in cells:
+            for e in self.refs.entries(self.refs.members("desc", (c, unit))):
+                if e["key"] not in used or not (e["median_unit"] or 0) > 0:
+                    continue
+                y = e["year"]
+                if y not in esc_cache:
+                    ee = (E.escalation(self.tab, y, to_year, market)
+                          if (y and to_year) else None)
+                    esc_cache[y] = (ee or {}).get("factor") or 1.0
+                f = esc_cache[y]
+                if qadj and e["quantity"] and q0 > 0:
+                    f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** beta))
+                vals.append(e["median_unit"] * f)
+                if (e["key"], y, c) not in seen:
+                    seen.add((e["key"], y, c))
+                    ents.append(e)
+        price = statistics.median(vals) if vals else None
+        tp = t.get("price")
+        bl = t.get("blend")
+        sem_price = price
+        if bl and price:
+            ok_rows = abs(price - bl["semantic_price"]) <= 1e-9 * abs(price)
+            w = bl["w_semantic"]
+            price = math.exp(w * math.log(price) +
+                             (1 - w) * math.log(bl["classic_price"]))
+        else:
+            ok_rows = True
+        ok_price = bool(tp and price and ok_rows and
+                        abs(price - tp) <= 1e-9 * abs(tp))
+        n_let = len({e["key"] for e in ents})
+        years = sorted(int(float(e["year"])) for e in ents
+                       if str(e["year"]).replace(".", "", 1).isdigit())
+        span = (("%d" % years[0]) if years and years[0] == years[-1] else
+                ("%d–%d" % (years[0], years[-1])) if years else "")
+        thr = ((getattr(E, "SEMANTIC_SAME", None) or {}).get("thr")
+               or t.get("semantic_min_cos") or 0)
+        named = "; ".join('"%s" (%.2f)' % (c, cs) for c, cs in cells)
+        derivation = (
+            "%s/%s = the median of %d earlier %s median bids for items "
+            "with the same meaning: a local text model put these descriptions "
+            "closest to this line's (similarity %.2f or more, at most %d): %s; "
+            "bid %s, each escalated from its own year to %s dollars%s = %s/%s at "
+            "market level (all bids).%s" % (
+                money(tp or 0), unit, n_let,
+                "project's" if n_let == 1 else "projects'", thr,
+                len(cells) or 0, named or "?", span or "?", to_year,
+                ("; each scaled by (this quantity / its quantity) ^ %.2f, within "
+                 "x0.5 to x2" % beta) if qadj else "",
+                money(tp or 0), unit, tail))
+        if bl:
+            derivation = derivation.replace(
+                "%s/%s = the median" % (money(tp or 0), unit),
+                "%s/%s = %.0f%% of %s/%s, the median" % (
+                    money(tp or 0), unit, 100 * bl["w_semantic"],
+                    money(sem_price or 0), unit), 1).replace(
+                " = %s/%s at market level" % (money(tp or 0), unit),
+                ", blended (in log terms) with %.0f%% of the usual price, %s/%s "
+                "(%s), because few projects bid these items = %s/%s at market "
+                "level" % (100 * (1 - bl["w_semantic"]), money(bl["classic_price"]),
+                           unit, {"token_jaccard": "from similarly worded items",
+                                  "family+unit+size+band": "from this item type at "
+                                  "this size and quantity",
+                                  "family+unit+size": "the typical price of this "
+                                  "item type",
+                                  "f1_nearest_size": "from the nearest size of this "
+                                  "item"}.get(bl.get("classic_key") or "",
+                                              "from the usual tables"),
+                           money(tp or 0), unit), 1)
+        warning = None
+        if n_let < 5:
+            warning = ("Thin evidence: only %d earlier project%s behind this "
+                       "price." % (n_let, "" if n_let == 1 else "s"))
+        refs, later, undated = self._ref_rows(ents, it, market, to_year, D,
+                                              target)
+        note = None
+        if later or undated:
+            note = ("The median price also counts %s, not listed here: the "
+                    "price uses every public bid, while this list shows "
+                    "only projects dated before your bid date." % (
+                        " and ".join(x for x in (
+                            ("%d project%s bid on or after your bid date"
+                             % (later, "" if later == 1 else "s"))
+                            if later else "",
+                            ("%d undated project%s" % (undated, "" if
+                                                       undated == 1 else "s"))
+                            if undated else "") if x)))
+        p50_unit = (tp * s50) if (s50 and tp) else None
+        return dict(base, tier="closely similar item (same meaning)",
+                    kind="close", derivation=derivation,
+                    warning=warning, note=note,
+                    cell={"label": "items with the same meaning, %d "
+                                   "description%s" % (
+                                       len(cells), "" if len(cells) == 1
+                                       else "s"),
+                          "lettings": n_let,
+                          "n_projects": _f(t.get("n_projects")),
+                          "usable": t.get("usable"), "years": span},
+                    reproduced={"published_cell_price": None,
+                                "cell_price_from_rows": sem_price,
+                                "rows_match": ok_rows and ok_price,
                                 "price": price, "trace_price": tp,
                                 "price_match": ok_price},
                     market_unit_price=tp, p50_unit_price=p50_unit,
