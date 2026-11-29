@@ -3,6 +3,13 @@
 Written 2026-11-21 for whoever maintains this project next; updated 2026-11-22 for rounds 21–27 (this working copy only: GitHub main is 929cef7, without them). `AGENTS.md` holds the standing rules and the commands; this file says where the project stands, what is and is not in this repository, what is owed, and what to do first. The long records are in `docs/HISTORY.md` (what was tried), `docs/METHOD.md` (how it works) and `docs/DATA.md` (where the data comes from).
 Written 2026-11-21 and updated 2026-11-23 for whoever maintains this project next. `AGENTS.md` holds the standing rules and commands. `docs/HISTORY.md` records the experiments, `docs/METHOD.md` describes the methods, and `docs/DATA.md` describes the sources.
 
+## This working copy, 2026-11-29 (local only, nothing pushed)
+
+- **Branch.** `local/2026-11-22-unit-prices`: GitHub main d8253a6 (Codex, 2026-11-22..28) merged in on the owner's request, plus the local rounds 21–31. GitHub main is untouched; the owner said again on 2026-11-29 that nothing is uploaded.
+- **The owner's measure since 2026-11-29.** P50 / P80 are judged on the total of the eligible lines (no lump sums, no not-covered items), every coefficient is fitted without those lines, and unit-price accuracy counts too. Rule v4: `handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`; scorer `handoff/scratchpad/p50fix/round30/score/r30_score.py`; method: `docs/METHOD.md` section 2.14.
+- **Installed tonight.** Round 30 (`ELIGIBLE_FITS`, `SCOPE_UNIT_LINES` on, `FACE_VALUE_FIXED`) and round 31 (`TIER_FACTORS`, city only). New calibration files: `competition_discount_eligible.csv`, `index_eligible.csv`, `estimator_tier_factors.csv` (written by `calibrate_forward(write=True)`). Forward accuracy on the eligible lines: city P50 median error 18.5%, P80 under 15.9% (36 of 227), median overshoot 45.1%; TxDOT 14.5%, 13.5%, 30.9%.
+- **Report.** `reports/overnight_2026-11-29.md`.
+
 ## Current evaluation scope
 
 On 2026-11-23 the owner stopped ongoing model optimization and its hourly schedule. Resume pricing experiments only on a new request from the owner. The scoring rules below document the previous work.

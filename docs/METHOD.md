@@ -395,6 +395,7 @@ One factor lc per market multiplies the bid part so that, over earlier forward-s
 - Owner-set money is not multiplied. Without it, lc = 1 ÷ median(bid part ÷ low bid).
 - Forward: a letting dated D gets the lc of its market's lettings dated before D, and needs at least 40 of them (`FORWARD_MIN_PRIOR`). A new schedule gets `level_correction` from `estimator_calibration.csv`.
 - Values: municipal 1.043585, TxDOT 1.013033.
+- Since rounds 30–31 (2026-11-29, this working copy only), fitted on the eligible-line totals: municipal 1.033045, TxDOT 1.01505.
 - Centring makes P50 unbiased. It cannot tighten P80: a factor shared by all lettings cancels out of P80 (M4).
 
 ### 2.8 P80
@@ -411,6 +412,8 @@ One factor lc per market multiplies the bid part so that, over earlier forward-s
 | TxDOT | 0.784635 | 1.2745 | 0.14448 | 1,778 | 15.80% |
 
 Example: a municipal P50 of $1,000,000 gives a P80 of about $1,362,000.
+
+Since round 30 (2026-11-29, this working copy only) the divisor, the guard and P70's p30 are fitted on the eligible-line totals (section 2.14): municipal p = 0.767118 (P80 = P50 × 1.304), guard level 0.176, p30 = 0.856782 (P70 × 1.167); TxDOT p = 0.779235 (× 1.283), 0.1336, p30 = 0.901506 (× 1.109). The multipliers apply to the modelled part only; owner-set and entered amounts go on at face value.
 
 ### 2.9 Coverage scope, low-confidence lump sums, owner-set money, contingency
 
@@ -494,6 +497,30 @@ A public municipal letting of 2026-04-16: a water-line crossing with 7 bidders. 
 - **Adoption rule file.** Its "Consequences" section says round 14's arms qualify under track U. That line predates the clarified reading of condition (a) (section 4.8).
 
 ---
+
+### 2.14 The eligible lines: every coefficient without lump sums or not-covered lines (rounds 30–31, 2026-11-29, this working copy only)
+
+**The owner's rule (2026-11-29).** P50 and P80 are judged on the total of the eligible lines: every line except lump sums and not-covered items. Every fitted coefficient leaves those lines out; a coefficient read off a total reads the total of the eligible lines. Unit-price accuracy counts too. AGENTS.md adds the check the owner asked for: changing or removing excluded quotations leaves every eligible coefficient and price identical.
+
+**An eligible line** (`eligible_line()`): not `scope_lump_sum` (units LS, L.S., LUMP SUM, LOT, JOB, and mobilization in any unit) and not `line_coverage` (not covered). Owner-set money (`is_owner_fixed` on a letting's bids) is out as well.
+
+**`ELIGIBLE_FITS`** (round 30, on). Each fit reads eligible lines only:
+
+| Part | What changed |
+|---|---|
+| disc | The competition discount f(n) is the median of low ÷ median of the bidders' eligible subtotals (the low is the awarded bidder's), by bidder count, from the price pool's lettings; municipal = pooled × one shift, as before. Written for new schedules to `competition_discount_eligible.csv`. |
+| d1 | TxDOT's D1 cells read the same eligible subtotals. |
+| cmp | A comparable's size is its winner's eligible subtotal; its other lines are never matched; beta reads eligible lines. |
+| index | The escalation arms are built from eligible rows (allowance-like items bid at one identical amount are out). Written to `index_eligible.csv`. |
+| refs | The reference cells, F1's size cells and the city cells read eligible history rows; the web app rebuilds them at load, as `ForwardTables` does at D = NEVER. |
+
+`SCOPE_UNIT_LINES` is on in production, so centring, the P80 divisor, the guard and p30 are fitted on the eligible-line records (B80 included). **Checks:** with the switches off the code reproduces the previous production record for record; with every lump-sum, mobilization and not-covered unit price tripled, all 2,205 scored lettings and 110,089 eligible line prices come out identical (the previous production moved on 2,066 lettings); the installed code reproduces the registered arm.
+
+**`FACE_VALUE_FIXED`** (round 30, on). P70, P80 and the bands divide only the modelled part of P50: owner-set money and the amounts a user enters (lump sums, a not-covered quote) are added at face value to every figure. A share-based amount ("10% of the subtotal", a mobilization share) is that share of each figure's own subtotal (`ui/engine_production.py`, `_run`).
+
+**`TIER_FACTORS`** (round 31, on, city schedules only). From the earlier scored lettings, for each pricing tier (same item, similar item, word match, item type with size and quantity band, item type only, size extrapolation), the letting-weighted mean of ln(median bid ÷ our price), relative to the all-tier mean and shrunk with k = 5 lettings' weight. A schedule's line-priced bid part is multiplied by Σ(our amount × factor) ÷ Σ(our amount); the comparables price is not, so the factor enters P50 at about half strength through the blend. Unit prices are not changed. Lines priced from generic item-type cells ran about 2× the median bid in dollars (their middle line is unbiased; the overpriced ones are the big ones). The factors today: item type only 0.35, size extrapolation 0.72, same item 1.12, similar item 1.06, band 1.05, word match 1.00. Written to `estimator_tier_factors.csv` for new schedules.
+
+**Adoption rule v4** (`handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`). The primary score is T1, the mean |ln(P50 ÷ eligible-line low bid)|. Track T: T1 significantly lower; P50 median error no more than 0.5 point worse; the matched-80% overshoot no more than 1 point worse; the mean capped line error E1 not significantly worse and the line dollar error no more than 2% worse. Track U: E1 significantly lower with the totals not significantly worse. Both: the P80 floor (at most 20% under, per year at most max(20%, B + 3 points)) and the other market not significantly worse.
 
 ## 3. Why this model and not another
 
