@@ -1539,3 +1539,32 @@ the published estimator.
 
 Development aggregate SHA-256: 68834c31fc1b9523e4045e1652696a9613b065c1a9178532eba99a49026d1471.
 Reserved aggregate SHA-256: 6f41c6e6e9383731a29a3d92653c9c5f9bc509a1964ac56a6febf72caadffed9.
+
+### Results of restoring recent Watauga original pay positions
+
+The trial admitted 79 previously absent physical positions from three verified
+public Watauga grids. It retained the strict-first median method and only made
+each original contractor median available after the verified publication date.
+The two earlier Frisco mailbox prices stayed out because their per-unit service
+could not be reconciled with Port Edwards' staged requirements.
+
+On 141 earlier archive schedules the estimates were identical. On 128 later
+archive schedules the candidate supplied five additional rates at each level,
+with none lost. The project-balanced median absolute P50 unit error on common
+priced positions against archived original low bidders held at 40.61%.
+The candidate used 20 directly added reference slots on the later archive.
+
+On 28 independently reviewed development originals, only one complete P50
+subtotal remained comparable. It was 9.57% high in both arms. No complete P70
+or P80 subtotal was comparable. On the common verified physical positions,
+project-balanced median absolute P50 unit error went from 40.92% to 41.50%.
+
+Among 59 reserved municipal projects, all three levels had one complete
+same-scope comparison. P50 was 32.63% high, P70 was 69.13% high and P80 was
+125.40% high in both arms. Forty-one jobs lacked a forecast rate on at least
+one covered non-lump-sum item. Seventeen were held on the original source
+comparison. A single complete reserve case cannot establish wider project
+accuracy or a calibrated not-under share. Retain the incumbent.
+
+Development aggregate SHA-256: 9c993862eacfe24993fcaac60d14814463aae280409d5deb35abad5a81fdc656.
+Reserved aggregate SHA-256: cd075bd87c6867cf3d55210b18b4fbcf442858f91091fe487b0a5b6746cfe5db.
