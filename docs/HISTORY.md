@@ -33,7 +33,7 @@ Covers 2026-11-17 to 2026-11-22. The first handoff followed Round 20. The next d
 | Lump sum (LS) | A line bid as one amount. |
 | Owner-set allowance | A line whose amount the owner fixes. Added at face value. |
 | Not covered | A specialty line with almost no bid history. Not priced; listed for a vendor quote. |
-| Low confidence | A lump-sum line shown with a warning. Its price still counts. |
+| Low confidence | A lump-sum line shown with a warning. Since 2026-11-29 the model prices no lump sum: the user's price counts, and the earlier low bidders' share is shown as a guide. |
 | Centring | One level factor per market that makes the median of earlier (estimate ÷ low bid) equal to 1. |
 | Comparables blend | Geometric mean of the line-priced estimate and a price built from the five most similar earlier jobs. Called V2. |
 | Competition discount | f(N): the median of low total ÷ median bidder's total at bidder count N. |
@@ -815,6 +815,14 @@ The owner changed what can go live: not only a more accurate total, but also, wi
       - P50 / P70 / P80 "with your prices": the model's figures with your price replacing the model's own amount on each line you priced, plus the lines left to you. The model's own figures are named beside them.
     - **The model never reads your prices.**
     - **Wording.** The old badges, alerts and export labels ("Not covered", "Low confidence", "Engineer input", "Allowance amount missing", "not priced") became "Your price". The manual says the same.
+- **Lump sums are never the model's (the owner, 2026-11-29 evening).** On the live site an LS removal line (REMOVAL (CONCRETE HEADWALL AND FLUME), 1 LS) still showed a P50 model price: the removal identity's typical line amount. The owner's words: "Keep to the principle: what we cannot estimate or compute stays blank: every lump sum, and the not-covered and no-price lines. Not lines whose error is large; those keep their price."
+  - **`LS_USER_PRICED` (installed here and live).** `estimate()` prices no lump-sum line (`scope_lump_sum`: LS, L.S., LUMP SUM, LOT, JOB, and mobilization in any unit) unless it carries owner-set money: no tier price, no typical line amount, no TxDOT mobilization share. The page asks for the user's price (mobilization: the user's percentage, now counted among "your prices" in every total). The low-confidence block shows no model amount for such a class, only the earlier low bidders' share as a guide.
+  - **Checks.** Forward records identical on all 2,239 lettings (city 430, TxDOT 1,809): back-test schedules leave these lines out already. Known answer unchanged here (P50 $669,621.34) and on round 31 (P50 $679,232.32). Lines with a large error or thin history keep their model price and their warnings.
+  - **Live at 15:43 CST** at the owner's request (`add6937` on main: round 31 with `LS_USER_PRICED` and the page changes; bundle unchanged; 400 package comparisons identical; live fixture unchanged).
+  - **`TYPICAL_LINE_FILL` off (this working copy only).** The same principle for no-price lines: a removal-only or abandon-only line with no cell of its own no longer takes the schedule's typical line amount (it had priced 53 lines in 31 of 2,239 lettings with no bid of that item behind them, e.g. 2 EA "remove sign walkway" at $19,763 against $3,600 bid). Such a line is now a no-price line: the user's price on the page, out of both sides of the back-test.
+    - **Effect, noise-level and mixed.** Expected bidders (the page's basis): city P50 median error 17.8% → 17.7%, P80 under 12.7% (unchanged), median overshoot 43.2% → 42.4%; TxDOT 14.9%, 13.0% (both unchanged), 33.2% → 33.1%. Actual bidders: city 17.4% → 17.5%, under unchanged, overshoot 41.6% → 41.2%; TxDOT 13.95% → 14.02%, under 12.97% → 13.22%, overshoot 30.3% → 30.2%. The forward constants move slightly for later lettings too (city median |ΔP50| 0.08%).
+    - **Calibration re-fit** (`calibrate_forward(write=True)`): city centring 1.01075 → 1.01062, P80 level 0.7692 → 0.7685; the city "other" tier factor is gone (it was fitted on the typical-line fills). Known answer here P50 $669,621.34 → $669,173.73, P70 $788,453.96 → $787,938.99, P80 $870,500.69 → $870,721.34; the fixture's lines keep their status.
+    - **Not on the live site:** it changes round 31's back-test and calibration, so it would need a re-fit of round 31 and a new data bundle.
 - **Screened offline and dropped.** The comparables blend weight (0.5 is best), recency-weighted centring (nothing on top of round 31), a bidder-count factor (does not carry forward), factors by item family.
 - **After.** At 18:23 the owner decided to pause optimization when this round finished.
 - **Local report.** `reports/p50_fix_round20.md`.

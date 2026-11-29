@@ -203,9 +203,11 @@ def sections(result: Dict[str, Any]) -> List[tuple]:
     for g in lc.get("lines") or []:
         h = g.get("history") or {}
         rng = g.get("implied_range") or ["", ""]
+        mine = g.get("user_priced")     # a lump sum: the user's price
         rows.append([g.get("label"), ", ".join(str(x) for x in g.get("items")
                                                or [] if x),
-                     _money(g.get("ours_p50")), _pct(g.get("share_of_p50")),
+                     "Your price" if mine else _money(g.get("ours_p50")),
+                     _pct(g.get("share_of_p50")),
                      _pct(h.get("p25")), _pct(h.get("median")),
                      _pct(h.get("p75")), h.get("lettings", ""),
                      h.get("size_label", ""), _money(rng[0]), _money(rng[1]),

@@ -3189,7 +3189,9 @@ function yourAdjust(r, q) {
   ((r && r.lines) || []).forEach(l => {
     if (shareOrContingency(l) || l.status === 'owner_set') return;
     const w = wsLine(l);
-    if (!(w.src === 'you' || w.src === 'quote')) return;
+    // your typed price, a quote or Pricing inputs total, and the mobilization
+    // percentage you set are all yours
+    if (!(w.src === 'you' || w.src === 'quote' || w.src === 'mobilization_pct')) return;
     const a = wsAmount(l, w);
     if (a === null) return;
     const p50amt = isNum(l.amount_p50) ? Number(l.amount_p50)

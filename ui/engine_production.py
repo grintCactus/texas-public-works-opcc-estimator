@@ -87,14 +87,14 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 236, "p50_median_error": 0.178,
-                  "p80_under": 0.127, "median_overshoot": 0.432,
-                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out; local)"},
+                  "lettings": 236, "p50_median_error": 0.177,
+                  "p80_under": 0.127, "median_overshoot": 0.424,
+                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out, no typical-line fill; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.149,
-              "p80_under": 0.130, "median_overshoot": 0.332,
-              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out; local)"},
+              "p80_under": 0.130, "median_overshoot": 0.331,
+              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out, no typical-line fill; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -103,8 +103,8 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7627], [0.85, 0.678], [0.9, 0.5763], [0.95, 0.4831], [1.0, 0.411], [1.05, 0.3432], [1.1, 0.2839], [1.15, 0.2542], [1.2, 0.1949], [1.25, 0.161], [1.3, 0.1229], [1.35, 0.1144], [1.4, 0.1017], [1.45, 0.089], [1.5, 0.089], [1.55, 0.0763], [1.6, 0.0763], [1.65, 0.0678], [1.7, 0.0678], [1.75, 0.0551], [1.8, 0.0508], [1.85, 0.0508], [1.9, 0.0381], [1.95, 0.0381], [2.0, 0.0339]],
-    "txdot": [[0.8, 0.8005], [0.85, 0.7257], [0.9, 0.6372], [0.95, 0.5611], [1.0, 0.49], [1.05, 0.4015], [1.1, 0.3042], [1.15, 0.2307], [1.2, 0.1646], [1.25, 0.1334], [1.3, 0.101], [1.35, 0.0736], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0249], [1.65, 0.0224], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
+    "municipal": [[0.8, 0.7585], [0.85, 0.6822], [0.9, 0.572], [0.95, 0.4788], [1.0, 0.4153], [1.05, 0.3432], [1.1, 0.2839], [1.15, 0.2542], [1.2, 0.1949], [1.25, 0.161], [1.3, 0.1229], [1.35, 0.1144], [1.4, 0.1017], [1.45, 0.089], [1.5, 0.089], [1.55, 0.0763], [1.6, 0.0763], [1.65, 0.0678], [1.7, 0.0678], [1.75, 0.0551], [1.8, 0.0508], [1.85, 0.0508], [1.9, 0.0381], [1.95, 0.0381], [2.0, 0.0339]],
+    "txdot": [[0.8, 0.8005], [0.85, 0.7257], [0.9, 0.6372], [0.95, 0.5611], [1.0, 0.49], [1.05, 0.4002], [1.1, 0.303], [1.15, 0.2307], [1.2, 0.1646], [1.25, 0.1334], [1.3, 0.101], [1.35, 0.0736], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0249], [1.65, 0.0224], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -2400,6 +2400,8 @@ class ProductionEngine:
             "implied_range": list(rng) if rng else None,
             "implied_median": g.get("implied_p50_median"),
             "position": g.get("position"),
+            # a lump sum is the user's price: no model amount to place
+            "user_priced": bool(g.get("user_priced")),
         }
 
     # -- similar past projects (the comparables) -----------------------------
