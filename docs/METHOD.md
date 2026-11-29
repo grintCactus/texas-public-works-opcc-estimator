@@ -1507,3 +1507,35 @@ unit-price coverage is necessary to measure and calibrate a project allowance.
 The control observation digest was b43558ce42b4725a0b70f5e6efcfc4e1f4340c3ebfc29141a04bdedd5b643320.
 The chronological development seal was 369f2c240e538ce668a04db5c5be907d306e3fbf459a974662a8fbe4822119ba.
 The reserved aggregate receipt was fc47d2a9baa2ac22b33666ae56896fd865e5c832fc971cdd1ae5ca420423c4d9.
+
+### Results of recovering three earlier municipal bid originals
+
+The comparison used the same strict-first median control and added 254
+verified original physical positions from Coppell, Saginaw and Watauga.
+Each opening and public-grid date was verified. All seven Watauga bidders
+were present in the original; one was missing from the older archive. The
+audit used all seven on the 64 admitted positions, changing 56 historical
+medians. The original quantity and extensions conflicted on a separate
+position, which remained held.
+
+On the fixed early archive roster of 141 projects, 36 projects gained
+105 P50 rates and none lost one. On the 2,001 shared positions, the
+project-balanced median absolute P50 error against archived original low
+bidder rates rose from 35.51% to 35.83%. The later archive's 128 projects
+used none of the three sources directly because of the two-year lookback.
+Even there, upper-percentile calibration could change through earlier
+unit residuals.
+
+Of 28 development originals, only one retained complete comparable P50.
+Its covered non-LS total was 9.57% high before and 9.15% high after.
+There were no complete comparable development P70 or P80 totals. The
+reserved benchmark had one matched complete project out of 59 at each
+percentile. Its P50 was unchanged at 32.63% high. P70 overshoot rose
+from 69.13% to 81.38%, and P80 overshoot rose from 125.40% to 131.83%.
+Forty-one projects lacked at least one eligible forecast rate. The
+remaining 17 were held on opening, scope or original-row evidence.
+Keep the verified sources available for separate development and retain
+the published estimator.
+
+Development aggregate SHA-256: 68834c31fc1b9523e4045e1652696a9613b065c1a9178532eba99a49026d1471.
+Reserved aggregate SHA-256: 6f41c6e6e9383731a29a3d92653c9c5f9bc509a1964ac56a6febf72caadffed9.
