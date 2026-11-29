@@ -9,7 +9,7 @@ import unittest
 from .test_unit_only_estimator import estimate
 from .test_unit_pricing_experiment import paragraph_row, quoted
 from .test_unit_wording_fallback import historical
-from .unit_availability_experiment import AvailabilityExperiment, REGISTERED_LOOKUP
+from .unit_availability_experiment import AvailabilityExperiment, REGISTERED_LOOKUP, VERIFIED_POSITIONS
 from .unit_only_estimator import lookback, position
 from .unit_pricing_experiment import UnitPricingExperiment
 from .unit_source_identity import source_identity
@@ -32,7 +32,7 @@ def added(key, opening, release, price, description=PIPE, **more):
 def write_inputs(folder, rows):
     ledger = {}
     for row in rows:
-        if row.get("availability_class") != "verified_addition":
+        if row.get("availability_class") not in VERIFIED_POSITIONS:
             row.setdefault("availability_class", "baseline_proxy")
             row.setdefault("original_bid_date", row["bid_date"])
             row.setdefault("original_date_precision", row["date_precision"])
@@ -45,7 +45,8 @@ def write_inputs(folder, rows):
         ledger[project] = dict(admitted_row_ids=ids, positions=len(ids), project_key=project, bid_date=row["bid_date"], available_by=row["available_by"],
                                source_identity=source_identity("municipal", project), opening_evidence=opening,
                                availability_evidence=grid, availability_provenance=digest(grid),
-                               verified_opening_provenance=digest(opening))
+                               verified_opening_provenance=digest(opening),
+                               new_original_positions=row["availability_class"] == "verified_new_position")
     quoted(folder, rows)
     content = dict(preregistered_lookup_sha256=REGISTERED_LOOKUP, admitted_sources=ledger)
     (folder / "source-ledger.json").write_text(json.dumps(content))
@@ -64,6 +65,23 @@ class UnitAvailabilityTests(unittest.TestCase):
 
     def line(self, engine, day, issue=None, desc=PIPE, **kwargs):
         return estimate(engine, [paragraph_row(desc)], day=day, issue_date=issue, **kwargs)["lines"][0]
+
+    def test_recovered_position_in_an_existing_project_waits_for_publication(self):
+        original = historical("source", "2024-06-01", 97, "24 RCP")
+        new = added("source", "2024-06-01", "2024-07-01", 123, row_id="restored")
+        new.update(availability_class="verified_new_position", original_bid_date="",
+                   original_date_precision="")
+        engine = self.engine([original, new])
+        self.assertEqual(self.line(engine, "2024-07-01", desc="24 RCP")["unit_price_p50"], 97)
+        self.assertIsNone(self.line(engine, "2024-07-01")["unit_price_p50"])
+        line = self.line(engine, "2024-07-02")
+        self.assertEqual(line["unit_price_p50"], 123)
+        ref, = line["references"]
+        self.assertEqual(ref["availability_class"], "verified_new_position")
+        self.assertEqual(ref["original_date_precision"], "")
+
+        with self.assertRaisesRegex(ValueError, "cannot replace an observation"):
+            self.engine([dict(new, original_date_precision="precise")])
 
     def test_delayed_publication_cannot_supply_a_direct_or_alias_quote_on_or_before_release(self):
         for desc, mode in ((PIPE, "strict"), ("36 reinforced concrete pipe", "exact_alias_fallback")):

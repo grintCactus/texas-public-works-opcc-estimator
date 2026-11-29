@@ -18,6 +18,7 @@ from .unit_wording_fallback import physical_key
 REGISTERED_LOOKUP = "619db966e4ef1b6ed76678e969f5fa60e919254b121b74aae3a68944f0f39eeb"
 SOURCE_FIELDS = ("available_by", "availability_provenance", "verified_opening_provenance")
 ORIGINAL_FIELDS = ("original_bid_date", "original_date_precision")
+VERIFIED_POSITIONS = {"verified_addition", "verified_new_position"}
 
 
 class AvailabilityExperiment(UnitPricingExperiment):
@@ -83,7 +84,7 @@ class AvailabilityExperiment(UnitPricingExperiment):
                     for k, old in zip(ORIGINAL_FIELDS, ("bid_date", "date_precision"))):
                 raise ValueError("A baseline proxy has altered dates or unregistered evidence")
             return super()._add_position(row)
-        if kind != "verified_addition":
+        if kind not in VERIFIED_POSITIONS:
             raise ValueError("Unknown historical availability class")
         key = (row["project_key"], row["row_id"])
         record = self._ledger.get(key[0])
@@ -91,8 +92,13 @@ class AvailabilityExperiment(UnitPricingExperiment):
             raise ValueError("New reference is outside the independently witnessed municipal source set")
         if key[1] not in record["admitted_row_ids"]:
             raise ValueError("Pay position is outside its witnessed base schedule")
-        if row.get("date_precision") not in U.PRECISE or row.get("original_date_precision") != "approx":
-            raise ValueError("New reference needs a verified opening and an originally imprecise date")
+        if row.get("date_precision") not in U.PRECISE:
+            raise ValueError("New reference needs a verified opening")
+        if kind == "verified_addition":
+            if row.get("original_date_precision") != "approx" or record.get("new_original_positions"):
+                raise ValueError("A date repair needs its originally imprecise position")
+        elif record.get("new_original_positions") is not True or any(row.get(f) for f in ORIGINAL_FIELDS):
+            raise ValueError("A newly recovered position cannot replace an observation")
         for field in ("bid_date", *SOURCE_FIELDS):
             if not row.get(field) or row[field] != record.get(field):
                 raise ValueError("New reference disagrees with its project evidence: " + field)
