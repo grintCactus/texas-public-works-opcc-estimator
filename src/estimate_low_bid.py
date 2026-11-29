@@ -612,6 +612,11 @@ ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
 # estimate() prices no lump-sum line (scope_lump_sum), unless it carries owner-set money; the web app asks for the
 # user's price.  Back-tests leave these lines out already (SCOPE_UNIT_LINES), so every forward record is unchanged.
 LS_USER_PRICED = True
+# The owner (2026-11-29): "no cover and no price stay blank too."  TYPICAL_LINE_FILL: a removal-only (or abandon-only)
+# line with no removal cell of its own took this schedule's typical line amount (F2, round 17; AB2) -- a number with
+# no bid of that item behind it.  Off: such a line is a no-price line like any other; the user prices it, and the
+# back-test leaves it out of both sides (NO_PRICE_OUT).
+TYPICAL_LINE_FILL = False
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
 DISC_ELIGIBLE_FILE = "competition_discount_eligible.csv"   # written by calibrate_forward
 INDEX_ELIGIBLE_FILE = "index_eligible.csv"                 # written by calibrate_forward
@@ -2651,7 +2656,7 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 "usable": "no", "n_projects": 0, "lump_sum_user": True,
                 "allowance_like": allowance_like(it.get("family"), it.get("unit"),
                                                  it.get("description") or ""),
-                "why": ["lump sum: priced by the user, not the model"]})
+                "why": ["lump sum"]})
             unpriced += 1
             continue
         r = item_market_price(ptab, it["family"], it["unit"], q,
@@ -2675,8 +2680,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
     # schedule's own estimated lines.
     if not_covered:
         return _not_covered_out(items, trace, uncov, quoted, n_unc, whole)
-    todo = [t for t in trace if t.get("removal_no_cell") and not t.get("price")
-            and (t.get("quantity") or 0) > 0]
+    todo = [t for t in trace if TYPICAL_LINE_FILL and t.get("removal_no_cell")
+            and not t.get("price") and (t.get("quantity") or 0) > 0]
     if todo:
         amts = [t["price"] * t["quantity"] for t in trace
                 if t.get("price") and (t.get("quantity") or 0) > 0
@@ -5445,6 +5450,16 @@ def _selftest():
                {"family": "water_pipe", "unit": "LF", "quantity": 50.0,
                 "description": "remove existing water line"}]
     r20 = estimate(t20, items20, 4, "municipal")
+    chk("20 TYPICAL_LINE_FILL off: the removal-only line with no cell of its "
+        "own has no price (the user's)",
+        (r20["trace"][2].get("price"), r20["trace"][2].get("removal_no_cell"),
+         r20["trace"][2].get("typical_line_imputed")), (None, True, None))
+    g20 = globals()
+    g20["TYPICAL_LINE_FILL"] = True
+    try:
+        r20 = estimate(t20, items20, 4, "municipal")
+    finally:
+        g20["TYPICAL_LINE_FILL"] = False
     chk("20 typical line amount = median of the other lines' amounts",
         (r20["trace"][2]["price_key"], round(r20["trace"][2]["price"] * 50, 6)),
         ("removal_typical_line", round(statistics.median([4500.0, 13500.0]), 6)))
@@ -6142,7 +6157,12 @@ def _selftest():
         items34 = [dict(x) for x in items20[:2]] + [
             {"family": "water_pipe", "unit": "LF", "quantity": 50.0,
              "description": "abandon existing water line"}]
-        r34b = estimate(t34b, items34, 4, "municipal")
+        g34 = globals()
+        g34["TYPICAL_LINE_FILL"] = True
+        try:
+            r34b = estimate(t34b, items34, 4, "municipal")
+        finally:
+            g34["TYPICAL_LINE_FILL"] = False
     chk("34 preset round17_ab2: flag + #ab key (#rm first); restored",
         (on34b, item_tokens.ABANDON_IDENTITY, item_tokens.ABANDON_FAMILY_KEY),
         ((True, True, "water_pipe#ab", "water_pipe#rm", "water_pipe"),
@@ -6372,8 +6392,14 @@ def _selftest():
         ("letting", ("municipal",)))
 
     # 44. a lump sum is the user's price (LS_USER_PRICED): a removal line in LS
-    #     gets no typical-line price, a unit-priced removal line still does
+    #     gets no typical-line price (and with TYPICAL_LINE_FILL off, no line
+    #     does)
     chk("44 lump sums are never priced by the model", LS_USER_PRICED, True)
+
+    # 45. no typical-line fill (the owner, 2026-11-29): a line with no price
+    #     of its own stays blank for the user, like any other no-price line
+    chk("45 no-price lines are never filled with the typical line",
+        TYPICAL_LINE_FILL, False)
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

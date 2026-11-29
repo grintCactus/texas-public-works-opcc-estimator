@@ -119,7 +119,7 @@ What `build_bundle.py` guarantees:
 ## After a deploy
 
 1. `curl https://<site>/api/health` answers.
-2. `python deploy/tools/live_check.py https://<site> --expect-p50 679232.32 --expect-p70 792771.47 --expect-p80 885433.95` checks all three percentiles on the public fixture. Run it against `http://127.0.0.1:8017` with the same expectations.
+2. `python deploy/tools/live_check.py https://<site> --expect-p50 677378.51 --expect-p70 791085.14 --expect-p80 871228.63` checks all three percentiles on the public fixture. Run it against `http://127.0.0.1:8017` with the same expectations.
 3. Note the deploy (date, commit, bundle tag) in `docs/HANDOFF.md` under "Deploy log".
 
 ## Other hosts

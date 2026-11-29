@@ -6,6 +6,7 @@ Written 2026-11-21 and updated 2026-11-23 for whoever maintains this project nex
 ## Status, 2026-11-29: rounds 21–31 on GitHub main and the public site
 
 - **Published.** On 2026-11-29 the owner asked for round 31 to go to GitHub and the public site. GitHub main now carries the merge of Codex's work (d8253a6) with rounds 21–31; the data bundle `bundle-2026-11-29` adds the round-30/31 calibration files. Rounds 32–33 and the experiments since stay local until they pass.
+- **Lump sums and no-price lines are the user's (2026-11-29 evening, at the owner's request).** The model prices no lump-sum line (`LS_USER_PRICED`) and no longer fills a removal-only line without a price of its own with the schedule's typical line amount (`TYPICAL_LINE_FILL = False`); the page asks for the user's price on both. Round 31's calibration was re-fitted on that rule: bundle `bundle-2026-11-29b` (`docs/HISTORY.md`).
 - **The owner's measure since 2026-11-29.** P50 / P80 are judged on the total of the eligible lines (no lump sums, no not-covered items), every coefficient is fitted without those lines, and unit-price accuracy counts too. Rule v4: `handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`; scorer `handoff/scratchpad/p50fix/round30/score/r30_score.py`; method: `docs/METHOD.md` section 2.14.
 - **Installed tonight.** Round 30 (`ELIGIBLE_FITS`, `SCOPE_UNIT_LINES` on, `FACE_VALUE_FIXED`) and round 31 (`TIER_FACTORS`, city only). New calibration files: `competition_discount_eligible.csv`, `index_eligible.csv`, `estimator_tier_factors.csv` (written by `calibrate_forward(write=True)`). Forward accuracy on the eligible lines: city P50 median error 18.5%, P80 under 15.9% (36 of 227), median overshoot 45.1%; TxDOT 14.5%, 13.5%, 30.9%.
 - **Report.** `reports/overnight_2026-11-29.md`.
@@ -361,15 +362,15 @@ The fixture `ui/fixtures/takeoff_public_creek_bank.csv` is one public letting as
     --market municipal --bidders 5 --bid-date 2025-03-10
 ```
 
-With bundle `bundle-2026-11-29` (rounds 30–31) the app and the estimator's own entry point both give:
+With bundle `bundle-2026-11-29b` (rounds 30–31; lump sums and no-price lines left to the user) the app and the estimator's own entry point both give:
 
 | | Value |
 |---|---|
-| P50 (expected low bid) | $679,232.32 |
-| P70 | $792,771.47 |
-| P80 | $885,433.95 |
+| P50 (expected low bid) | $677,378.51 |
+| P70 | $791,085.14 |
+| P80 | $871,228.63 |
 
-(With `bundle-2026-11-21` and the code before rounds 21–31: P50 $765,836.50, P70 $887,482.17, P80 $1,043,089.75.)
+(With `bundle-2026-11-29` and the code before 2026-11-29 evening: P50 $679,232.32, P70 $792,771.47, P80 $885,433.95. With `bundle-2026-11-21` and the code before rounds 21–31: P50 $765,836.50, P70 $887,482.17, P80 $1,043,089.75.)
 
 and the check ends with `IDENTICAL`. Different numbers mean a different bundle or changed pricing code: find out which before going on.
 
