@@ -163,14 +163,20 @@ def sections(result: Dict[str, Any]) -> List[tuple]:
     out.append(("Alerts and estimator notes", ["Level", "Text"],
                 rows or [["(none)"]]))
 
+    # one section for the lines the model leaves to you (owner, 2026-11-29:
+    # not covered and not priced are the same thing)
     nc = result.get("not_covered") or {}
     rows = [[l.get("item_no"), l.get("description"), l.get("class_label"),
              l.get("quantity"), l.get("unit"),
-             _money(l.get("quote")) if l.get("quote") else "get a quote"]
+             _money(l.get("quote")) if l.get("quote") else "your price needed"]
             for l in nc.get("lines") or []]
-    if nc.get("lines"):
+    rows += [[l.get("item_no"), l.get("description"), "not priced by the model",
+              l.get("quantity"), l.get("unit"), "your price (OPCC worksheet)"]
+             for l in result.get("lines") or [] if l.get("status") == "unpriced"]
+    if rows:
         rows.append([])
-        rows.append(["", "Totals above EXCLUDE these lines."])
+        rows.append(["", "The model figures above EXCLUDE these lines; your prices are added "
+                         "at face value in the OPCC worksheet."])
         if nc.get("complete_total") is not None:
             rows.append(["", "Complete total = P50 + quotes", "", "", "",
                          _money(nc.get("complete_total"))])
@@ -188,9 +194,9 @@ def sections(result: Dict[str, Any]) -> List[tuple]:
     if nc.get("as_a_whole"):
         rows.append(["", "NOT COVERED AS A WHOLE: " +
                      "; ".join(nc.get("why") or [])])
-    out.append(("Not covered -- get a vendor quote",
-                ["Item", "Description", "Class", "Quantity", "Unit",
-                 "Vendor quote"], rows or [["(none)"]]))
+    out.append(("Your price -- lines the model does not price",
+                ["Item", "Description", "Why", "Quantity", "Unit",
+                 "Your price"], rows or [["(none)"]]))
 
     lc = result.get("low_confidence") or {}
     rows = []
@@ -511,8 +517,8 @@ def to_xlsx(result: Dict[str, Any]) -> bytes:
     wb = openpyxl.Workbook()
     summary = wb.active
     summary.title = "Summary"
-    sheet_of = {"Lines": "Lines", "Not covered -- get a vendor quote":
-                "Not covered",
+    sheet_of = {"Lines": "Lines", "Your price -- lines the model does not price":
+                "Your price",
                 "Low confidence (mobilization / general-condition lump sums)":
                 "Low confidence", "Similar past projects": "Similar projects",
                 "Similar past projects: matched lines": "Matched lines",

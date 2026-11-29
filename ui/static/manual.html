@@ -51,7 +51,7 @@
         <li><strong>Press Estimate.</strong> P70 is selected by default when available. Choose P50 to fill eligible worksheet items with the expected low-bid unit prices.</li>
         <li><strong>Finish your OPCC.</strong> Review the line prices, fill in items that need your judgment, then check Your OPCC in the worksheet before exporting to Excel or PDF.</li>
       </ol>
-      <p>With <strong>Load an example</strong>, go to <strong>Pricing inputs</strong>. Review the 5% Mobilization default, enter an assumed total for Temporary Erosion Control, and enter a quote or assumed total for Submersible Pump.</p>
+      <p>With <strong>Load an example</strong>, go to <strong>Pricing inputs</strong>. Review the 5% Mobilization default, then enter your price for Temporary Erosion Control (a lump sum) and Submersible Pump (a specialty item). <strong>Estimate</strong> stays off until every <strong>Your price</strong> line has its total.</p>
     </section>
 
     <section id="takeoff">
@@ -72,12 +72,10 @@
       <p>The item type, unit and size determine which earlier bids are comparable. Check the Classification column before estimating. A correct-looking description can still have the wrong item type.</p>
       <p>If none of the suggested items fits, choose <strong>New item / Other — Engineer input</strong> beside the suggestions or in <strong>Change</strong>. Enter your assumed cost for the full quantity in <strong>Pricing inputs</strong> under <strong>Project details</strong>. If the work is outside the project scope, clear its <strong>Include</strong> checkbox.</p>
       <dl class="manual-definitions">
-        <dt>Not covered</dt><dd>There is too little comparable bid history to price the item. Enter the vendor's total quote, or your own assumption while awaiting a quote. For two pumps at $1,500 each, enter $3,000 for the line.</dd>
+        <dt>Your price</dt><dd>The model does not price this line, so you do: a lump sum, a specialty item with too little bid history (pumps, generators and the like), a line without a unit or without bid history for its item type, a <strong>New item / Other</strong>, or an owner-set amount. Enter the line total in <strong>Pricing inputs</strong>: a vendor quote, the bid form's amount, or your own number. For two pumps at $1,500 each, enter $3,000. Your price is not used by the model; it is added to every total as entered.</dd>
         <dt>Mobilization</dt><dd>Keep the default 5% or choose a whole percentage from 4% to 15%. The worksheet applies that percentage to the construction items before adding any mobilization or contingency. For example, $500,000 of other work gives a $25,000 mobilization amount at 5%.</dd>
-        <dt>Low confidence</dt><dd>Bid prices for items such as temporary erosion control vary widely with site conditions. If the row asks for a dollar amount, enter your assumed total for the full quantity.</dd>
-        <dt>Owner-set</dt><dd>Money set by the owner, such as an allowance, contingency or force account. Enter the stated amount.</dd>
+        <dt>Owner-set</dt><dd>Money set by the owner, such as an allowance, contingency or force account, with its amount entered. Taken at face value.</dd>
         <dt>Unclassified</dt><dd>No suitable item type was found. Use <strong>Change</strong> to choose one.</dd>
-        <dt>Engineer input</dt><dd>You selected New item / Other because no item type matched. The worksheet uses the amount you entered for the line.</dd>
         <dt>Check</dt><dd>The reader is unsure about something on this line. Review the stated reason against the schedule.</dd>
         <dt>Remembered</dt><dd>An earlier classification choice for the same wording has been applied. Confirm that it fits this item too.</dd>
         <dt>Read by Claude</dt><dd>Read from a PDF by Claude. Check the items and quantities against the document.</dd>
@@ -93,7 +91,7 @@
         <dt>Work type</dt><dd>Optional. Earlier jobs of the same work type receive more weight in similar-project selection. An unlisted work type uses the generic match.</dd>
         <dt>Bid date</dt><dd>Prices are adjusted to its year. Comparable bids must have been made before this date. The page starts from your local calendar date.</dd>
         <dt>Expected bidders</dt><dd>The suggested count comes from earlier jobs after the takeoff is read. Edit it when you have better information. The bidder count affects the typical gap between the median bidder and the low bid.</dd>
-        <dt>Pricing inputs</dt><dd>Find this list immediately above <strong>Estimate</strong>. Review the Mobilization percentage and enter a whole-line assumption for other <strong>Low confidence</strong> and <strong>New item / Other</strong> lines. For an owner-set allowance, use the amount on the bid form. For a <strong>Not covered</strong> item, enter a quote or assumed total and update it when the vendor quote arrives.</dd>
+        <dt>Pricing inputs</dt><dd>Find this list immediately above <strong>Estimate</strong>. Review the Mobilization percentage, then enter the line total of every <strong>Your price</strong> line: lump sums, specialty items, lines without a unit or bid history, <strong>New item / Other</strong> lines and owner-set amounts (use the bid form's amount). <strong>Estimate</strong> stays off until all of them are filled. If a line is not part of the job, clear its <strong>Include</strong> checkbox.</dd>
       </dl>
       <p>The estimate targets the lowest of the expected bids. More bidders generally produce a lower expected low bid relative to the median bidder. The competition adjustment applies to the bid total; owner-set money is added afterward.</p>
       <p>There is no input for your earlier OPCC or an engineer's estimate. Engineer estimates are a yardstick for evaluation, never an input to pricing.</p>
@@ -146,7 +144,7 @@
         <dt>P50 and P70 model unit prices</dt><dd>The P50 unit price comes from the model. The P70 unit price applies the project's P70 multiplier to that P50 price. Both use the pay item's unit. The percentiles describe the project's low bid.</dd>
         <dt>Your $/unit</dt><dd>The unit price used to calculate the line amount. Keep the selected model price, enter your own, or pick a historical price from <strong>Reference</strong>. To return this item to automatic pricing, choose the current model in the same list.</dd>
         <dt>Rounding</dt><dd>New worksheets use <strong>Up to a round number</strong>. For example, a $33.50/CY reference becomes $35.00/CY in Your $/unit. Reference prices keep their original values, and prices you type stay as entered. Choose another rounding option to recalculate automatic prices.</dd>
-        <dt>Engineer input</dt><dd>Review the assumed amounts you supplied for temporary erosion control and any <strong>New item / Other</strong>. Mobilization follows your chosen percentage as other worksheet prices change. You can enter your own mobilization unit price in the worksheet. Both P50 and P70 then keep your entry.</dd>
+        <dt>Your price</dt><dd>The lines you priced in <strong>Pricing inputs</strong> carry your totals. You can also type your own unit price on any other line. Your price always comes first: <strong>Your OPCC</strong> uses it, and the P50 and P70 shown beside it are the model's figures for the other lines plus your prices (the model's own figures are named below them). The model itself never uses your prices. Mobilization follows your chosen percentage as other worksheet prices change.</dd>
         <dt>Missing prices</dt><dd><strong>Your OPCC (priced lines only)</strong> means some lines are still blank. Enter their prices before exporting a finished estimate.</dd>
         <dt>Your OPCC</dt><dd>The worksheet total carried into the export. It includes your priced lines, the schedule’s contingency amounts and any additional Construction Contingency.</dd>
       </dl>
@@ -185,7 +183,7 @@
 
     <section id="accuracy">
       <h2>10. Historical accuracy</h2>
-      <p>To measure project accuracy, add the estimated amounts for covered pay items other than lump sums. Compare that subtotal with the same items on the original low bidder’s bid tab. The worksheet still includes the full schedule. A covered item marked low confidence stays in the comparison.</p>
+      <p>To measure project accuracy, add the estimated amounts for the pay items the model prices: lump sums, specialty (not covered) items and lines the model cannot price are left out of both sides. Compare that subtotal with the same items on the original low bidder’s bid tab. The worksheet still includes the full schedule. A covered item marked low confidence stays in the comparison.</p>
       <p><strong>City / County development check.</strong> Of 235 historical jobs, 174 had enough information to compare the same items. The estimate met or exceeded the comparable bid on 81 jobs at P50 (46.6%), 112 at P70 (64.4%) and 134 at P80 (77.0%). P80’s target is 80%. The check used historical bidder counts and winning unit prices multiplied by quantities.</p>
       <h3>Earlier baseline including lump sums</h3>
       <p>The tables below use the earlier scoring rules for model P50 and P80.</p>

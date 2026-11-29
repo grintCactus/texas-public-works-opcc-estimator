@@ -1421,7 +1421,7 @@ class ProductionEngine:
         return out
 
     def classify_one(self, description, unit_raw, family_override="",
-                     market="municipal"):
+                     market="municipal", quantity=None, check_price=True):
         """The parser's classification of one line (plus the user's family
         override), and what the estimator will make of it."""
         E = _E()
@@ -1467,7 +1467,45 @@ class ProductionEngine:
         if fam in ("other", "needs_review", ""):
             issues.append("no item type matched (unclassified)")
         c["issues"] = issues
+        c["needs_price"] = (self.needs_price(c, description, market, quantity)
+                            if check_price else None)
         return c
+
+    def needs_price(self, c, description, market, quantity=None):
+        """Why the model will not price a classified line, so that the page
+        asks for your price before estimating (owner, 2026-11-29: not-covered
+        and unpriced lines are the same thing -- left out of the model, priced
+        by you): "not_covered" (a specialty item), "no_unit", "lump_sum" (the
+        model prices no lump sums; mobilization keeps its percentage), or
+        "no_history" (no reference price for this item type and unit, read
+        with the estimator's own tiers); None when the model prices it."""
+        E = _E()
+        fam, unit, dn = c.get("family") or "", c.get("unit") or "", c.get("desc_norm") or ""
+        if c.get("coverage_class"):
+            return "not_covered"
+        if not unit:
+            return "no_unit"
+        if fam == "mobilization" or c.get("lowconf_class") == "mobilization":
+            return None
+        if E.scope_lump_sum(fam, unit, dn):
+            return "lump_sum"
+        if c.get("owner_set_like"):
+            return None                       # the owner's amount, asked for apart
+        try:
+            tab = self.tab
+            ptab = (E._MuniView(tab) if (getattr(E, "MUNI_CELLS", False)
+                                         and market == "municipal"
+                                         and getattr(tab, "ref_m", None) is not None)
+                    else tab)
+            q = _f(quantity)
+            r = E.item_market_price(ptab, fam, unit, q if q and q > 0 else 1.0,
+                                    c.get("size_bucket") or "",
+                                    str(_dt.date.today().year), market,
+                                    str(description or ""), _f(c.get("size_in")))
+        except Exception:                     # never block a line on an error
+            return None
+        p = _f((r or {}).get("price"))
+        return None if (p and p > 0) else "no_history"
 
     def classify(self, lines, market="municipal"):
         _E()
@@ -1477,7 +1515,8 @@ class ProductionEngine:
         with self._lock:
             for ln in lines or []:
                 c = self.classify_one(ln.get("description"), ln.get("unit"),
-                                      ln.get("family"), market)
+                                      ln.get("family"), market,
+                                      ln.get("quantity"))
                 c["row_id"] = ln.get("row_id")
                 c["import_amount"] = self.import_amount(
                     c, ln.get("file_amount"), ln.get("file_unit_price"),
@@ -1743,7 +1782,7 @@ class ProductionEngine:
         for i, it in enumerate(raw):
             desc = str(it.get("description") or "").strip()[:MAX_DESC_CHARS]
             c = self.classify_one(desc, it.get("unit"), it.get("family"),
-                                  market)
+                                  market, check_price=False)
             c["row_id"] = str(it.get("row_id") or "r%d" % (i + 1))
             quantity = _f(it.get("quantity"), 0.0)
             if upstream.takeoff_unit(it.get("unit")) == "100 LF":
@@ -2045,22 +2084,17 @@ class ProductionEngine:
             else:
                 why = "see the estimator notes"
             add("severe", "no_estimate", "No estimate: %s." % why)
-        unp = [ln for ln in lines if ln["status"] == "unpriced"]
-        if unp and el is not None:
-            add("severe", "lines_unpriced",
-                "%d line%s could not be priced and %s left out of the model totals."
-                % (len(unp), "" if len(unp) == 1 else "s",
-                   "is" if len(unp) == 1 else "are"),
-                "Price %s yourself in the OPCC worksheet." % ("it" if len(unp) == 1 else "them"),
-                [name(ln) for ln in unp])
-        if nc["n"] and not nc["as_a_whole"]:
-            add("caution", "not_covered",
-                "%d line%s no bid history and %s left out of the model totals."
-                % (nc["n"], " has" if nc["n"] == 1 else "s have",
-                   "is" if nc["n"] == 1 else "are"),
-                "Add a vendor quote, or your own price in the OPCC worksheet.",
-                [(l.get("description") or l.get("item_no") or "a line")[:60]
-                 for l in nc["lines"]])
+        # one alert for the lines the model leaves to you (owner, 2026-11-29:
+        # not covered and not priced are the same thing); the page names only
+        # the ones still without your price (`rows`)
+        yp = [ln for ln in lines if ln["status"] in ("unpriced", "not_covered")]
+        if yp and el is not None and not nc["as_a_whole"]:
+            add("caution", "your_price",
+                "%d line%s left to your price: the model does not price %s."
+                % (len(yp), " is" if len(yp) == 1 else "s are",
+                   "it" if len(yp) == 1 else "them"),
+                "Enter your price in Pricing inputs or the OPCC worksheet.",
+                [name(ln) for ln in yp], rows=[ln["row_id"] for ln in yp])
         uc = [ln for ln in lines if ln["status"] == "priced"
               and ln["evidence"]["usable"] == "unclassified"]
         if uc:
@@ -2215,13 +2249,16 @@ class ProductionEngine:
         n = _f(t.get("n_projects"))
         ev = (" · %d earlier project%s" % (n, "" if n == 1 else "s")) if n else ""
         warns = []
+        # one category for the lines the model leaves to you (owner,
+        # 2026-11-29): not covered and not priced read the same
         if status == "not_covered":
-            basis = ("Not covered (%s): no comparable bid history; get a "
-                     "vendor quote" % (c["coverage_label"] or "specialty"))
+            basis = ("Your price: %s, too little comparable bid history (a "
+                     "vendor quote or your own number)"
+                     % (c["coverage_label"] or "a specialty item"))
             if t.get("quote"):
-                basis += " -- quote taken at face value"
+                basis += " -- taken at face value"
         elif status == "not_covered_whole":
-            basis = "Not priced: the schedule as a whole is not covered"
+            basis = "Your price: the schedule as a whole is not covered"
         elif status == "owner_set":
             ap = it.get("amount_from_pct")
             basis = ("Contingency: %g%% of the subtotal (%s), below it at "
@@ -2263,7 +2300,7 @@ class ProductionEngine:
                      % (100 * (t.get("mobilization_ratio") or 0)))
         else:
             first = (t.get("why") or ["no reference cell"])[0]
-            basis = "Not priced: %s" % plain_why(first)
+            basis = "Your price: the model does not price this line (%s)" % plain_why(first)
         u = str(t.get("usable") or "")
         if status == "priced":
             if u == "unclassified":
@@ -2312,8 +2349,8 @@ class ProductionEngine:
                 warns.append({"level": "severe",
                               "text": "no quantity: not priced"})
             else:
-                warns.append({"level": "severe",
-                              "text": "not priced: the total leaves it out"})
+                warns.append({"level": "info",
+                              "text": "your price needed: the model leaves this line to you"})
         if c["lowconf_class"] and status == "priced":
             warns.append({"level": "info",
                           "text": "Low confidence. Review the worksheet price."})
@@ -2882,12 +2919,13 @@ class ProductionEngine:
                 % money(t["fixed_amount"])))
         if status in ("not_covered", "not_covered_whole"):
             return dict(base, special="not_covered", text=(
-                "Not covered: %s has almost no comparable bid history, so it "
-                "is not priced and is left out of the model totals. Get a vendor quote."
-                % (c.get("coverage_label") or "this specialty item")))
+                "Your price: %s has almost no comparable bid history, so the model "
+                "does not price it. Your number (a vendor quote or your own) is used "
+                "at face value." % (c.get("coverage_label") or "this specialty item")))
         if status == "unpriced":
             return dict(base, special="unpriced", text=(
-                "Not priced: %s. The totals leave this line out."
+                "Your price: the model does not price this line (%s). Your number "
+                "is used at face value."
                 % plain_why((t.get("why") or ["no reference cell"])[0])))
         pk = t.get("price_key")
         p50_unit = (t["price"] * s50) if s50 else None

@@ -1138,7 +1138,31 @@ function updateOwnerAmount(l, text) {
 }
 
 function requiresTakeoffPrice(l) {
-  return !!(l.pricing_mode === 'engineer' || l.cls?.lowconf_class || l.cls?.coverage_class);
+  return !!(l.pricing_mode === 'engineer' || l.cls?.lowconf_class || l.cls?.coverage_class
+    || l.cls?.needs_price || l.cls?.owner_set_like);
+}
+
+// One category for every line the model does not price (owner, 2026-11-29:
+// "not covered and no price are the same thing to me: left out of the model,
+// and I fill them in before estimating; my price comes first"): a lump sum,
+// a specialty (not-covered) item, a line without a unit or without bid
+// history for its item type (the server's cls.needs_price), a new item, and
+// owner-set money. Mobilization keeps its percentage and a contingency its
+// share. null when the model prices the line.
+function yourPriceReason(l) {
+  const c = l.cls || {};
+  if (isMobilizationLine(l) || isContingencyLine(l)) return null;
+  if (l.pricing_mode === 'engineer') return 'new item';
+  if (c.owner_set_like) return 'owner-set amount';
+  if (c.coverage_class) return c.coverage_label || 'specialty item';
+  if (c.needs_price === 'lump_sum' || c.lowconf_class) return 'lump sum';
+  if (c.needs_price === 'no_unit') return 'no unit';
+  if (c.needs_price === 'no_history') return 'no bid history';
+  return null;
+}
+
+function hasYourPrice(l) {
+  return l.quote > 0 || l.assumed_total > 0 || l.amount > 0 || l.amount_pct > 0;
 }
 
 function needsAssumedTotal(l) {
@@ -1241,14 +1265,14 @@ function renderGrid() {
   body.querySelectorAll('textarea.desc').forEach(growDesc);
   const n = S.lines.filter(l => l.include).length;
   const noq = S.lines.filter(l => l.include && missingQuantity(l)).length;
-  const unc = S.lines.filter(l => l.include && ncTakeoffLine(l) && !(l.quote > 0)).length;
+  const unc = S.lines.filter(l => l.include && yourPriceReason(l) && !hasYourPrice(l)).length;
   const chk = S.lines.filter(l => l.include && l.cls && l.cls.intake && l.cls.intake.low
     && !isContingencyLine(l)).length;
   const byc = S.lines.filter(l => l.origin === 'claude').length;
   $('#review-count').textContent = n + ' of ' + S.lines.length + ' lines included'
     + (chk ? ' · ' + chk + ' to check' : '')
     + (noq ? ' · ' + noq + ' with no quantity (left out of the estimate until filled in)' : '')
-    + (unc ? ' · ' + unc + ' not covered' : '')
+    + (unc ? ' · ' + unc + ' still need your price' : '')
     + (byc ? ' · ' + byc + ' read by Claude' : '');
   renderPricingInputs();
   restoreFocus(focus);
@@ -1258,11 +1282,10 @@ function renderGrid() {
 
 function renderGridLegend(body) {
   const labels = [
-    ['lowc', 'Low confidence', 'Bid prices vary widely. Review this item in Pricing inputs.'],
-    ['manual', 'Engineer input', 'No matching item type was chosen. Enter an assumed line total in Pricing inputs.'],
+    ['unc', 'Your price', 'The model does not price this line (a lump sum, a specialty item, no unit, no bid '
+      + 'history, a new item or an owner-set amount). Enter your line total in Pricing inputs before estimating.'],
+    ['lowc', 'Mobilization %', 'Set the mobilization percentage in Pricing inputs.'],
     ['check', 'Check', 'Review the stated issue in this line before estimating.'],
-    ['unc', 'Not covered', 'Too little comparable bid history. Enter a quote or your assumed line total in Pricing inputs.'],
-    ['missing', 'Allowance amount missing', "Enter the owner's stated allowance in Pricing inputs."],
     ['no', 'Unit issue', 'Check the unit against the original schedule.'],
     ['uncl', 'Unclassified', 'Use Change to choose an item type.'],
     ['allow', 'Owner-set', "The owner's amount, used at face value."],
@@ -1296,24 +1319,24 @@ function clsCell(l) {
     l.origin === 'claude' ? el('div', { class: 'badges' }, claudeBadge(l)) : null,
   ]);
   const badges = [];
-  // not covered: a reminder until you give a vendor quote, then just what it is
-  if (c.coverage_class) badges.push(hintPop(
-    el('span', { class: 'badge ' + (l.quote > 0 ? 'info' : 'unc'), text: 'Not covered: ' + c.coverage_label }),
-    () => ncHintBox(c.nc_hint, c.coverage_label)));
-  if (c.lowconf_class) badges.push(el('span', { class: 'badge lowc',
-    title: isMobilizationLine(l) ? 'Review the mobilization percentage in Pricing inputs.'
-      : 'Enter your assumed line total in Pricing inputs.',
-    text: 'Low confidence: ' + c.lowconf_label }));
-  if (c.owner_set_like && !(l.amount > 0) && !(l.amount_pct > 0)) badges.push(el('span', { class: 'badge missing',
-    title: 'Enter the amount from the bid form in Pricing inputs.',
-    text: 'Allowance amount missing' }));
+  // the model does not price it: your price, a reminder until it is in
+  // (a specialty item keeps the past bids on hover)
+  const yp = yourPriceReason(l);
+  if (yp && !(c.owner_set_like && l.amount > 0)) {
+    const given = hasYourPrice(l);
+    const b = el('span', { class: 'badge ' + (given ? 'info' : 'unc'),
+      title: given ? 'Your price is in. The model leaves this line to you.'
+        : 'The model does not price this line. Enter your line total in Pricing inputs.',
+      text: 'Your price: ' + yp });
+    badges.push(c.coverage_class ? hintPop(b, () => ncHintBox(c.nc_hint, c.coverage_label)) : b);
+  }
+  if (isMobilizationLine(l)) badges.push(el('span', { class: 'badge lowc',
+    title: 'Review the mobilization percentage in Pricing inputs.', text: 'Mobilization %' }));
   if (l.amount > 0) badges.push(el('span', { class: 'badge allow',
     title: 'Owner-set money, taken at face value and kept out of the competition discount'
       + (l.amount_src === 'file' ? ' (amount read from the uploaded file)' : ''),
     text: 'Owner-set' + (l.amount_src === 'file' ? ' (file)' : '') }));
-  if (l.pricing_mode === 'engineer') badges.push(el('span', { class: 'badge manual',
-    text: 'Engineer input', title: 'Enter your assumed line total in Pricing inputs.' }));
-  else if (c.family === 'other' || c.family === 'needs_review' || !c.family) badges.push(
+  if (l.pricing_mode !== 'engineer' && (c.family === 'other' || c.family === 'needs_review' || !c.family)) badges.push(
     el('span', { class: 'badge uncl', title: 'No item type matched: priced from item '
       + 'words only, if at all. Use Change to pick an item type.', text: 'Unclassified' }));
   const ia0 = c.intake || {};
@@ -2210,11 +2233,10 @@ function renderPricingInputs() {
       detail = 'Owner-set contingency';
       control = contingencyControl(l);
     } else if (kind === 'owner') {
-      detail = 'Owner-set amount or percentage' + (l.amount_src === 'file' ? ' from the bid form' : '');
+      detail = 'Your price · owner-set amount or percentage' + (l.amount_src === 'file' ? ' from the bid form' : '');
       control = ownerPricingInput(l);
     } else {
-      detail = kind === 'quote' ? 'Not covered · Quote or assumed line total ($)'
-        : (l.pricing_mode === 'engineer' ? 'New item / Other' : 'Low confidence') + ' · Assumed line total ($)';
+      detail = 'Your price · ' + (yourPriceReason(l) || 'line total') + ' · line total ($)';
       control = takeoffPriceInput(l);
     }
     rows.push(el('div', { class: 'pricing-row', 'data-pricing-row': l.row_id }, [
@@ -2288,8 +2310,9 @@ function takeoffPriceHint(inc) {
   if (inc.some(l => l.classificationFailed)) return 'Classification failed. Edit the affected item or read the takeoff again.';
   if (inc.some(l => l.description.trim() && (!l.cls || l.classifying))) return 'Checking item classifications…';
   const missing = inc.filter(missingTakeoffPrice);
-  if (missing.length) return 'Enter a line total under Pricing inputs for ' + (missing.length === 1 ? 'item ' : 'items ')
-    + items(missing) + '. A quote or your own assumption is enough.';
+  if (missing.length) return 'Enter your price under Pricing inputs for ' + (missing.length === 1 ? 'item ' : 'items ')
+    + items(missing) + '. The model does not price ' + (missing.length === 1 ? 'it' : 'them')
+    + ' (lump sums, specialty items, lines without a unit or bid history, new items, owner-set amounts).';
   const noQty = inc.filter(l => needsAssumedTotal(l) && missingQuantity(l));
   return noQty.length ? 'Enter a quantity for ' + items(noQty) + ' to use the assumed line total.' : '';
 }
@@ -2428,6 +2451,13 @@ function clearResult() {
 }
 
 // Pricing inputs and the worksheet share the amount for each not-covered line.
+// A result line the model leaves to you: not covered, not priced, or a new
+// item (one category with the takeoff's yourPriceReason).
+function yourPriceResult(l) {
+  return !!l && (['not_covered', 'not_covered_whole', 'unpriced'].includes(l.status)
+    || (l.pricing_mode === 'engineer' && l.status !== 'owner_set'));
+}
+
 function ncNumber(l) {
   if (!l) return null;
   if (l.quote > 0) return Number(l.quote);
@@ -2676,15 +2706,15 @@ function renderWarnings(r) {
     title: lo.length + ' line' + (lo.length === 1 ? ' has' : 's have') + ' no quantity and '
       + (lo.length === 1 ? 'is' : 'are') + ' left out of the estimate.',
     action: 'Fill in a quantity in the takeoff.', items: lo.map(rowName) }));
-  const open = ncOpen(r);
+  // the "your price" alert names only the lines still without your price
+  const open = ((r && r.lines) || []).filter(l => yourPriceResult(l) && wsAmount(l, wsLine(l)) === null);
   (r.alerts || []).filter(a => a.placement !== 'above_headline')
-    // the not-covered alert names only the lines still without your number
-    .filter(a => a.code !== 'not_covered' || open.length)
+    .filter(a => !['your_price', 'not_covered', 'lines_unpriced'].includes(a.code) || open.length)
     .forEach(a => {
-      if (a.code === 'not_covered') {
+      if (['your_price', 'not_covered', 'lines_unpriced'].includes(a.code)) {
         a = Object.assign({}, a, { more: 0,
-          title: open.length + ' line' + (open.length === 1 ? ' has' : 's have') + ' no bid history and '
-            + (open.length === 1 ? 'is' : 'are') + ' left out of P50 and P70.',
+          title: open.length + ' line' + (open.length === 1 ? ' still needs' : 's still need')
+            + ' your price: the model does not price ' + (open.length === 1 ? 'it.' : 'them.'),
           items: open.map(l => String(l.description || l.item_no || '')) });
       }
       host.appendChild(a.level === 'info' ? notice('info', null, a.text) : ackNotice(a));
@@ -2973,12 +3003,13 @@ function wsJudgment(l) {
       && !engineerInput(l) && !['owner_set', 'not_covered', 'not_covered_whole'].includes(l.status)) {
     why.push('no recent bid median');
   }
-  if ((l.status === 'not_covered' || l.status === 'not_covered_whole') && wsAmount(l, wsLine(l)) === null) {
-    why.push('not covered');
+  // a line the model leaves to you: one flag until your price is in
+  const yoursIn = yourPriceResult(l) && wsAmount(l, wsLine(l)) !== null;
+  if (yourPriceResult(l) && !yoursIn && !(l.status === 'unpriced' && history && availableHistory(historyPrice(l)))) {
+    why.push('your price needed');
   }
-  if (l.status === 'unpriced' && !(history && availableHistory(historyPrice(l)))) why.push('not priced');
-  if (l.amount_missing) why.push('allowance without an amount');
-  if (engineerInput(l)) why.push('engineer input');
+  if (l.amount_missing && !yoursIn) why.push('allowance without an amount');
+  if (engineerInput(l) && !yoursIn && !yourPriceResult(l)) why.push('your price');
   if (l.status === 'priced') {
     if (!history && x && x.n_refs < 3) why.push(x.n_refs + ' reference' + (x.n_refs === 1 ? '' : 's'));
     if ((!history && x && x.generic) || ['other', 'needs_review', ''].includes(l.family || '')) why.push('generic match');
@@ -3105,10 +3136,10 @@ function syncWsMeta(r) {
 function wsSource(l, w) {
   const x = wsRefs(l);
   if (l.status === 'owner_set') return [w.src_label || 'owner-set amount', ''];
-  if (w.src === 'quote') return ['Quote or assumption', ''];
-  if (w.src === 'you') return [w.src_label === 'Takeoff assumption' ? w.src_label : 'Engineer\u2019s price', ''];
+  if (w.src === 'quote') return ['Your price', ''];
+  if (w.src === 'you') return [w.src_label === 'Takeoff assumption' ? 'Your price (Pricing inputs)' : 'Your price', ''];
   if (w.src === 'history') return [historySource(w.history_price), historyDate(w.history_price)];
-  if (!w.src) return [engineerInput(l) ? 'Engineer input' : '', ''];
+  if (!w.src) return [engineerInput(l) || yourPriceResult(l) ? 'Your price needed' : '', ''];
   if (w.src === 'model') {
     if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + modelLabel() + ' price', w.src_date || ''];
     const pk = ((x && x.picks) || []).slice(0, 3).map(p => p.owner + ' ' + String(p.date).slice(0, 4) + ' avg '
@@ -3141,6 +3172,35 @@ function renderWorksheetRows(r) {
   renderWsTotals(r);
 }
 
+// The model's figure at basis q with your prices first (owner, 2026-11-29:
+// "the total has to take my prices, and my price comes first"): a line you
+// priced -- one the model leaves to you, or one where you typed your own
+// price -- counts at your amount; the model's own amount for it (its P50
+// amount, scaled to q like the rest of the modelled part) comes out. Owner-set
+// money and shares are in the model's figure at face value already.
+// worksheet.totals() does the same for the export.
+function yourAdjust(r, q) {
+  const h = (r && r.headline) || {};
+  if (!isNum(h[q])) return { adj: 0, yours: 0 };
+  const fixed = Number(h.fixed_total) || 0;
+  const base = isNum(h.p50) ? Number(h.p50) - fixed : 0;
+  const ratio = base > 0 ? (Number(h[q]) - fixed) / base : 1;
+  let adj = 0, yours = 0;
+  ((r && r.lines) || []).forEach(l => {
+    if (shareOrContingency(l) || l.status === 'owner_set') return;
+    const w = wsLine(l);
+    if (!(w.src === 'you' || w.src === 'quote')) return;
+    const a = wsAmount(l, w);
+    if (a === null) return;
+    const p50amt = isNum(l.amount_p50) ? Number(l.amount_p50)
+      : (isNum(l.unit_price_p50) && isNum(l.quantity) ? Number(l.unit_price_p50) * Number(l.quantity) : 0);
+    const own = l.status === 'priced' ? p50amt * ratio : 0;
+    adj += a - own;
+    yours += a;
+  });
+  return { adj, yours };
+}
+
 // Your OPCC, laid out as an OPCC is (user, 2026-11-21): the items' SUBTOTAL,
 // then the contingency below it -- the schedule's contingency lines and/or
 // your own percentage, both on the subtotal -- then the TOTAL.
@@ -3164,14 +3224,14 @@ function wsTotals(r) {
   const c = isNum(S.ws.contingency) ? Number(S.ws.contingency) : 0;
   const h = r.headline || {};
   const cont = sub * c / 100;
-  // P50 / P70 leave the not-covered lines out; your OPCC has your amounts
-  // for them (vendor quotes), so the comparison adds them to the model's
-  // side too (worksheet.totals does the same for the export)
-  const plus = m => (isNum(m) && m ? Number(m) + nc : m);
+  // the model's P50 / P70 / P80 with your prices first (yourAdjust)
+  const y50 = yourAdjust(r, 'p50'), y70 = yourAdjust(r, 'p70'), y80 = yourAdjust(r, 'p80');
+  const plus = (m, y) => (isNum(m) && m ? Number(m) + y.adj : m);
   const hc = h.contingency && h.contingency.p50;
   return { sub, missing, own, quotes, nc, c, below, contLines, cont, yours: sub + below + cont,
-    p50: h.p50, p70: h.p70, p80: h.p80, m50: plus(h.p50), m70: plus(h.p70), m80: plus(h.p80),
-    msub: plus(hc ? hc.subtotal : h.p50), mcont: hc ? hc.contingency : 0,
+    ypTotal: y50.yours, ypAdj: y50.adj !== 0 || y70.adj !== 0,
+    p50: h.p50, p70: h.p70, p80: h.p80, m50: plus(h.p50, y50), m70: plus(h.p70, y70), m80: plus(h.p80, y80),
+    msub: plus(hc ? hc.subtotal : h.p50, y50), mcont: hc ? hc.contingency : 0,
     suggest: h.p50 && h.p70 ? 100 * (h.p70 / h.p50 - 1) : null };
 }
 
@@ -3202,11 +3262,11 @@ function renderWsTotals(r) {
     const sg = d > 0 ? '+' : '\u2212';
     return sg + money(Math.abs(d)) + ' (' + sg + Math.abs(100 * (t.yours / m - 1)).toFixed(1) + '%)';
   };
-  const plusNc = t.nc ? ' + not-covered ' : ' ';
+  const plusNc = t.ypAdj ? ' with your prices ' : ' ';
   const cl = t.contLines;
   // subtotal + contingency = total, in words
   const parts = ['Subtotal ' + money(t.sub) + (t.own ? ' (incl. owner-set allowances ' + money(t.own) + ')' : '')
-    + (t.quotes ? ' (incl. not-covered amounts ' + money(t.quotes) + ')' : '')];
+    + (t.ypTotal ? ' (incl. your prices ' + money(t.ypTotal) + ')' : '')];
   if (cl.length) parts.push(contingencyLabel(r.headline.contingency).toLowerCase() + ' ' + money(t.below));
   // always named, 0% included: changing the percentage changes numbers,
   // never the layout (user, 2026-11-21)
@@ -3226,8 +3286,9 @@ function renderWsTotals(r) {
         el('span', { class: 'dim', text: '  Difference: ' + vs(t.m50) })]),
       el('div', {}, [el('span', { class: 'lab', text: 'P70' + plusNc }), el('span', { class: 'v', text: money(t.m70) }),
         el('span', { class: 'dim', text: '  Difference: ' + vs(t.m70) })]),
-      t.nc ? el('div', { class: 'dim small', text: 'P50 ' + money(t.p50) + ' and P70 ' + money(t.p70)
-        + ' leave the not-covered lines out; your ' + money(t.nc) + ' for them is added to both here.' }) : null,
+      t.ypAdj ? el('div', { class: 'dim small', text: 'The model alone: P50 ' + money(t.p50) + ', P70 ' + money(t.p70)
+        + '. Here your prices (' + money(t.ypTotal) + ') come first: they replace the model\u2019s price on the lines'
+        + ' you priced and add the lines the model leaves to you.' }) : null,
       contingencyGuide(r, t),
     ]),
   ]));
@@ -3276,7 +3337,7 @@ function contingencyGuide(r, t) {
       ? l.amount_from_pct.pct + '% of the subtotal, ' : '') + money(wsAmount(l, wsLine(l)))).join('; ')
     + '). Add a further contingency only for scope not covered by these allowances.' }));
   if (!t.missing && !S.leftOut?.length && worksheetBasis() !== 'history' && curve && mY) kids.push(el('div', { text: 'Your OPCC is ' + mY.toFixed(2)
-    + ' \u00d7 ' + (t.nc ? '(P50 + not-covered prices)' : 'P50')
+    + ' \u00d7 ' + (t.ypAdj ? '(P50 with your prices)' : 'P50')
     + '. At this ratio, ' + pct(underAt(curve, mY)) + ' of past '
     + (ctx.market === 'txdot' ? 'TxDOT' : 'city / county') + ' jobs exceeded the OPCC.' }));
   return el('div', { class: 'cguide' }, kids);
@@ -3501,16 +3562,16 @@ function resultRow(l, judg, isOpen) {
   const tags = [];
   // a not-covered line has one badge of its own (with the past bids on
   // hover); the judgment badge does not say it again
-  const ncBadge = (l.status === 'not_covered' || l.status === 'not_covered_whole') && l.coverage_class;
-  const shown = ncBadge ? judg.filter(j => j !== 'not covered') : judg;
+  const ncBadge = yourPriceResult(l);
+  const shown = ncBadge ? judg.filter(j => !['your price needed', 'your price'].includes(j)) : judg;
   if (shown.length) tags.push(el('span', { class: 'badge judg', title: 'Review this price: ' + judg.join('; '),
     text: 'Needs your judgment: ' + shown.join(', ') }));
   if (l.status === 'owner_set') tags.push(el('span', { class: 'badge allow', text: 'Owner-set' }));
   if (ncBadge) {
-    const has = ncNumber(l) !== null;
-    tags.push(hintPop(el('span', { class: 'badge ' + (has ? 'info' : 'unc'),
-      text: has ? 'Not covered \u00b7 your number in' : 'Not covered: amount required' }),
-      () => ncHintBox(l.nc_hint, l.coverage_label)));
+    const has = wsAmount(l, w) !== null;
+    const b = el('span', { class: 'badge ' + (has ? 'info' : 'unc'),
+      text: has ? 'Your price \u00b7 in the total' : 'Your price: amount required' });
+    tags.push(l.coverage_class ? hintPop(b, () => ncHintBox(l.nc_hint, l.coverage_label)) : b);
   }
   tr.appendChild(el('td', { class: 'dim nowrap' }, [chev, document.createTextNode(l.item_no || '')]));
   tr.appendChild(el('td', { class: 'desccell' }, [
