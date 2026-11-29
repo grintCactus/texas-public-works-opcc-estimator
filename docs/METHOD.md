@@ -1449,3 +1449,30 @@ Start with the existing up-to-three independent selected prior projects. A prefe
 Freeze one control and one candidate on the already fixed 141 early and 128 later municipal archive rosters, the 25 original issued source forms and the five additional Forney forms before scoring each enrolled cohort. Rejected bids and partial original forms remain separate. Report counts of preferred references and actual price changes, unit availability and selection counts, project-balanced errors against bidder medians and the same original low contractor, and eligible P50/P70/P80 project subtotal comparisons on identical positions. Require improved common-subtotal and low-contractor unit error on the original forms and non-worsening complete P50. Retain the independent P80 floor and all other publication gates. If few distinct projects have changed prices, label the result exploratory. Do not change the similarity, 365-day or quantity requirements after seeing results.
 
 As a separate coverage-selected source check, retain all six archive entries with complete P50 lines but unresolved original comparison evidence (roster SHA-256 139b0de3944d946b997fc98089731dd0e683ec9a16e64b1e05d3502247ee9b1c). Three original forms already exist in the 25-project cohort and cannot be counted again. Reconstruct the remaining DeSoto, Frisco and Midlothian originals if supported. Explicitly distinguish the completeness of an archive excerpt from completeness of the printed base schedule, and an explicit unusual unit from a confirmed disguised lump sum. Freeze each full price-free schedule and both forecasts before joining independently verified original full-low-contractor units and extensions. These are previously inspected retrospective cases, not unseen evidence.
+
+### Recent near-identical rate replay and owner attribution
+
+The registered f9cad83 trial selected 214 preferred donor rows in the early archive and 184 in the later archive. A preferred donor sometimes already determined the earlier median. The policy changed 101 early and 102 later P50 prices. In the 128 later jobs, common-position project-balanced P50 median absolute error increased from 31.32% to 32.12% against the within-item contractor median and from 40.61% to 41.58% against the original low contractor's archived price. The early comparisons also worsened. Across the two archive periods, six project excerpts had P50 for every recorded physical position. None also had a fully reconciled original low-bid scope in the archive itself.
+
+An item-by-item owner audit found 44 of the 398 preferred donors matched a shared bid-portal label. The project paths for two selected positions identified different municipalities: a North Richland Hills target and Farmers Branch references. One of those two selections changed P50. Agreement between the raw owner fields is insufficient evidence of common ownership. Different raw labels can also mask a real match; for example, the estimator encountered both "City of Watauga" and "Watauga". An agency comparison must distinguish the issuer, municipality and hosting service.
+
+In the previously reconstructed 25 original schedules, none of the target positions met all of the literal selection requirements. Of 624 positions already having a reference price, 60 had a selected donor meeting the engineering description, family, unit, age and quantity requirements before the raw owner label was compared. The two P50 versions consequently priced the same 22 positive common baskets identically. The median absolute error was 48.90%, covering a median 26.60% of verified eligible value. Historical P50 denominators for upper calibration did change: the P70 error on the common subtotal was 85.76% versus 85.88%, and P80 was 112.43% versus 112.41%. These upper-percentile statistics are errors on partial scopes. The five separate Forney originals likewise received no direct P50 change. The one complete P50 in the original 25 remained Mesquite at $396,861.25 against $362,200.
+
+### Recurring reserved project check of recent near-identical prices
+
+Of 59 registered public municipal originals, 52 had sufficient opening evidence
+to issue price-free forecasts under both frozen versions. Forty-one original
+comparable scopes were verified. Both versions lacked an eligible forecast rate
+for at least one retained position on 40 of the 41. Six original opening dates
+could not be verified, four original base scopes were held, and eight schedules
+had unresolved original positions. All 59 remain in the denominator.
+
+One project was complete in both versions at all three levels. The control and
+candidate overestimated it by 32.63% and 32.78% at P50, 69.13% and 69.60% at P70,
+and 125.40% and 125.88% at P80, respectively. Each paired change worsened. One
+complete project cannot establish the municipal under-rate floor. On 865
+commonly priced positive P50 positions from 41 verified projects, the two
+project-balanced median absolute unit errors were both 40.00%. This separate
+unit statistic does not measure complete project accuracy. The comparison
+did not justify adoption. The official opening and aggregate result were
+logged. No reserved outcome was used to fit or select either version.

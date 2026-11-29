@@ -18,3 +18,7 @@ At parse time these files are tagged `source_set = "public_test"`. The reference
 - The scoring script is `src/holdout_eval.py --confirm "<which decision is confirmed, and where it was registered>"`; every run records an entry in `access_log.csv` automatically.
 - Development and self-tests may use only `--decoy` (randomly drawn decoy lettings), never the real test set.
 - Registrations go in `REGISTRATIONS.md`, written before the set is opened.
+
+## Recurring whole-project evaluation
+
+On November 28, 2026 the owner requested a repeatable score for each completed algorithm against all 59 reserved municipal lettings. Freeze the algorithm and its control before each comparison. Use the original full-base low contractor, remove the same LS and not-covered payments from both sides, and compare the complete remaining project amounts. Report P50, P70 and P80 separately with the paired project count out of 59, the median absolute project error and the direction of change. Missing pricing or unverified source geometry is a project hold. The pre-registered recurring benchmark and log are separate from forward confirmation on new lettings. Test prices cannot feed references, calibration, or parameter fitting. See the recurring project check in REGISTRATIONS.md for the complete protocol.
