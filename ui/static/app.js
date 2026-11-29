@@ -3151,6 +3151,20 @@ function wsPicks(l) {
       + ' (' + pk.date + ') low ' + rate(pk.low_esc) + ' (' + yr + ')', note: 'used ' + tag + ' low bid',
       short: who + ' low \u00b7 ' + rate(pk.low_esc) });
   });
+  // in the price, but bid on or after the bid date (a past bid date; owner,
+  // 2026-11-29: a priced line showed no reference at all): last, marked
+  ((x && x.later) || []).forEach((pk, i) => {
+    const who = (pk.owner || 'Past job') + ' ' + String(pk.date).slice(0, 7);
+    const mark = ' · on or after your bid date';
+    if (isNum(pk.median_esc)) out.push({ v: 'later' + i + 'm', price: pk.median_esc, date: pk.date,
+      label: pk.project + ' (' + pk.date + ') median ' + rate(pk.median_esc) + ' (bid on or after your bid date)',
+      note: 'used ' + tagOf(pk) + ' median bid (bid on or after the bid date)',
+      short: who + ' median \u00b7 ' + rate(pk.median_esc) + mark });
+    if (isNum(pk.mean_esc)) out.push({ v: 'later' + i + 'a', price: pk.mean_esc, date: pk.date,
+      label: pk.project + ' (' + pk.date + ') average ' + rate(pk.mean_esc) + ' (bid on or after your bid date)',
+      note: 'used ' + tagOf(pk) + ' average bid (bid on or after the bid date)',
+      short: who + ' avg \u00b7 ' + rate(pk.mean_esc) + mark });
+  });
   return out;
 }
 
@@ -3297,6 +3311,17 @@ function contingencyLabel(c) {
   return p ? 'Contingency ' + p : 'Contingency (owner’s fixed amount)';
 }
 
+// A past bid date: the price tables hold every public bid, so lines can be
+// priced partly from projects bid on or after it, this same job included
+// (owner, 2026-11-29: a line priced with no reference at all)
+function laterLinesNote(r) {
+  const n = (r.lines || []).filter(l => ((wsRefs(l) || {}).n_later || 0) > 0).length;
+  if (!n) return null;
+  const d = (S.resultReq || {}).bid_date || 'your bid date';
+  return el('div', { class: 'warnnote', text: n + ' line' + (n === 1 ? ' is' : 's are') + ' priced partly from projects bid on or after '
+    + d + ', which can include this same job. For a past job, these prices are not a fair test; each such line says so under Reference.' });
+}
+
 // "(3 lines from the P50 model)": lines pinned to the model not chosen above
 function otherModelNote(r) {
   const b = worksheetBasis();
@@ -3321,6 +3346,7 @@ function renderWsTotals(r) {
       : 'Model prices unavailable' }),
     S.ws.refsError && worksheetBasis() === 'history'
       ? el('span', { class: 'warnnote', text: 'Recent bids could not be loaded; check missing prices.' }) : null,
+    laterLinesNote(r),
   ]);
   const vs = (m) => {
     if (!m) return '\u2014';
@@ -3739,8 +3765,11 @@ function resultRow(l, judg, isOpen) {
         afterInput(renderWsNow);
       } }, lead.concat(picks.map(p => el('option', { value: p.v, text: p.short || p.label, title: p.label,
         selected: !!cur && p.v === cur.v }))));
+    const nLater = (wsRefs(l) || {}).n_later || 0;
     ref = el('div', { class: 'reference-choice' }, [
       el('div', { class: 'selected-source', text: cur ? cur.short || cur.label : lead[0].textContent }), select,
+      nLater ? el('div', { class: 'warnnote small', text: 'Also priced from ' + nLater + ' project'
+        + (nLater === 1 ? '' : 's') + ' bid on or after your bid date (listed last).' }) : null,
     ]);
   }
   if (S.ws.flash === l.row_id) { inp.classList.add('flash'); S.ws.flash = null; }
@@ -4134,7 +4163,9 @@ function referencesView(r) {
     ]),
   ]));
   if (r.note) box.appendChild(el('div', { class: 'muted-note', text: r.note }));
-  const all = r.references || [];
+  // the projects bid before the bid date, then those the price also uses
+  // that were bid on or after it (marked)
+  const all = (r.references || []).concat(r.later_references || []);
   if (!all.length) {
     box.appendChild(el('div', { class: 'muted-note', text: 'None of these projects was bid before the bid date.' }));
     return box;
@@ -4168,7 +4199,8 @@ function referencesView(r) {
       const bidsRow = el('tr', { class: 'bidsrow', style: 'display:none' },
         el('td', { colspan: REF_COLS.length + 1 }, bidsTable(x)));
       const projectRow = el('tr', {}, [
-        el('td', { class: 'nowrap', text: x.date }),
+        el('td', { class: 'nowrap' }, [document.createTextNode(x.date),
+          x.later ? el('div', { class: 'warnnote small', text: 'on or after your bid date' }) : null]),
         el('td', { title: x.title || '' }, [
           el('div', {}, projLink(x.project, () => openBidTab(x.key, x.project, refMarks(r, x)))),
           el('div', { class: 'dim', text: x.owner + (x.same_owner ? ' (same owner)' : '') }),
@@ -4200,6 +4232,7 @@ function referencesView(r) {
   more.addEventListener('click', () => { state.all = !state.all; if (!state.all) state.sort = null; paint(); });
   box.appendChild(el('div', { class: 'muted-note', style: 'margin:6px 0 3px', text:
     'Each row summarizes matching quotes from one project bid before ' + r.bid_date
+    + ((r.later_references || []).length ? ' (rows marked \u201con or after your bid date\u201d are in the price too)' : '')
     + '. Unit prices are dollars per ' + r.unit + ' at the time of bidding.'
     + (all.length > (r.top || 3) ? ' The first ' + (r.top || 3) + ' projects are ranked by relevance.' : '') }));
   box.appendChild(tableHost);

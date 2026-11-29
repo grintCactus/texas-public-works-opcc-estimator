@@ -1755,6 +1755,48 @@ class Http(unittest.TestCase):
 
 
 # ===========================================================================
+class LaterReferences(unittest.TestCase):
+    """A price that uses projects bid on or after the bid date lists them,
+    last and marked (owner, 2026-11-29: a line was priced with no reference;
+    the price tables hold every public bid, a past bid date included)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ENG.load_references()
+        if not ENG.refs_state["ready"]:
+            raise RuntimeError(ENG.refs_state["error"])
+
+    def refs(self, bid_date):
+        req = {"market": "municipal", "n_bidders": 4, "bid_date": bid_date,
+               "items": CREEK}
+        return {x["row_id"]: x for x in
+                ENG.worksheet_refs(app._plain_request(req))["lines"]}
+
+    def test_a_past_bid_date_lists_the_later_projects_marked(self):
+        now, old = self.refs("2027-01-04"), self.refs("2019-01-02")
+        self.assertTrue(all(x["n_later"] == 0 and x["later"] == []
+                            for x in now.values()))
+        moved = [k for k, x in old.items() if x["n_later"] and now[k]["n_refs"]]
+        self.assertTrue(moved)
+        for k in moved:
+            with self.subTest(row=k):
+                self.assertTrue(old[k]["later"])
+                self.assertTrue(all(p["later"] for p in old[k]["later"]))
+                # listed (before the bid date) and marked (on or after it)
+                # never overlap
+                self.assertTrue(all(p["date"] >= "2019-01-02"
+                                    for p in old[k]["later"]))
+                self.assertTrue(all(p["date"] < "2019-01-02"
+                                    for p in old[k]["picks"]))
+
+    def test_page_lists_them_last_and_says_so(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        self.assertIn("((x && x.later) || []).forEach((pk, i) => {", js)
+        self.assertIn("function laterLinesNote(r)", js)
+        self.assertIn("(r.references || []).concat(r.later_references || [])", js)
+
+
+# ===========================================================================
 class ReloadNotice(unittest.TestCase):
     """A tab left open across an update is told to reload (owner,
     2026-11-29: an old page asked for fewer of "your prices")."""
