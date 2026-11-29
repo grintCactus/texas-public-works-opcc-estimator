@@ -2870,9 +2870,11 @@ function setBasis(b) {
   for (const w of Object.values(S.ws.lines)) {
     if (w.src === 'history' && !w.pickedHistory) {
       Object.assign(w, { src: '', src_label: '', src_date: '', raw: null, your_unit: null, history_price: null });
-    } else if (['model_p50', 'model_p70', 'model_p80'].includes(w.src)) {
-      w.src = 'model';
+    } else if (w.src === 'model_p80') {
+      w.src = 'model';                 // P80 is no longer a worksheet choice
     }
+    // a line pinned to a model (model_p50, model_p70) keeps it: the user
+    // chose that model for that line
   }
   S.ws.basis = b;
   for (const card of document.querySelectorAll('#r-headline [data-basis]')) {
@@ -2922,6 +2924,15 @@ function wsLine(l) {
     // the engineer sets it: no default price of yours (the model's price
     // stays a quick pick)
     w.your_unit = null; w.raw = null; w.src_label = engineerInputLabel(l);
+  } else if (w.src === 'model_p50' || w.src === 'model_p70') {
+    // pinned to one model: that model's price on the current estimate
+    const basis = w.src.slice(6);
+    w.raw = l.status === 'priced' ? modelUnit(l, basis) : null;
+    if (isNum(w.raw)) {
+      w.src_label = basis.toUpperCase() + ' model unit price for this project: ' + historyRate(w.raw);
+    } else {
+      w.src = ''; w.src_label = ''; w.your_unit = null;
+    }
   } else if (worksheetBasis() === 'history' && (!w.src || (w.src === 'history' && !w.pickedHistory))) {
     const hp = historyPrice(l);
     if (isNum(recentUnit(l))) {
@@ -3093,8 +3104,10 @@ function wsPicks(l) {
       short: 'Identical item ' + String(ident.date).slice(0, 7) + ' \u00b7 ' + rate(v),
       note: 'used ' + tagOf(ident) + ' average bid (identical item)' });
   }
-  const modelBases = worksheetBasis() === 'history' ? ['p50', 'p70'] : [worksheetBasis()];
-  for (const basis of modelBases) {
+  // Both models on every line, whatever the selection above (owner,
+  // 2026-11-29: with P70 chosen for the worksheet, a line can still take the
+  // P50 model, and the reverse)
+  for (const basis of ['p50', 'p70']) {
     const price = modelUnit(l, basis);
     if (!isNum(price)) continue;
     const label = basis.toUpperCase() + ' model';
@@ -3178,11 +3191,12 @@ function wsSource(l, w) {
   if (w.src === 'you') return [w.src_label === 'Takeoff assumption' ? 'Your price (Pricing inputs)' : 'Your price', ''];
   if (w.src === 'history') return [historySource(w.history_price), historyDate(w.history_price)];
   if (!w.src) return [engineerInput(l) || yourPriceResult(l) ? 'Your price needed' : '', ''];
-  if (w.src === 'model') {
-    if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + modelLabel() + ' price', w.src_date || ''];
+  if (w.src === 'model' || w.src === 'model_p50' || w.src === 'model_p70') {
+    const lab = w.src === 'model' ? modelLabel() : w.src.slice(6).toUpperCase();
+    if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + lab + ' price', w.src_date || ''];
     const pk = ((x && x.picks) || []).slice(0, 3).map(p => p.owner + ' ' + String(p.date).slice(0, 4) + ' avg '
       + rate(isNum(p.mean_esc) ? p.mean_esc : p.median_esc));
-    return ['Model ' + modelLabel() + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
+    return ['Model ' + lab + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
       (x && x.latest && x.latest.date) || ''];
   }
   return [w.src_label || w.src, w.src_date || ''];
@@ -3283,6 +3297,18 @@ function contingencyLabel(c) {
   return p ? 'Contingency ' + p : 'Contingency (owner’s fixed amount)';
 }
 
+// "(3 lines from the P50 model)": lines pinned to the model not chosen above
+function otherModelNote(r) {
+  const b = worksheetBasis();
+  if (b === 'history') return '';
+  const n = (r.lines || []).filter(l => {
+    const w = S.ws.lines[l.row_id];
+    return w && (w.src === 'model_p50' || w.src === 'model_p70') && w.src !== 'model_' + b;
+  }).length;
+  if (!n) return '';
+  return ' (' + n + ' line' + (n === 1 ? '' : 's') + ' from the ' + (b === 'p50' ? 'P70' : 'P50') + ' model)';
+}
+
 function renderWsTotals(r) {
   const host = $('#ws-totals');
   host.innerHTML = '';
@@ -3291,7 +3317,8 @@ function renderWsTotals(r) {
   const partial = t.missing > 0 || omitted > 0;
   const basis = el('div', { class: 'basis' }, [
     el('span', { class: 'lab', text: worksheetBasis() === 'history' ? 'Recent bid median'
-      : isNum(r.headline?.[worksheetBasis()]) ? 'Prices from ' + basisLabel() : 'Model prices unavailable' }),
+      : isNum(r.headline?.[worksheetBasis()]) ? 'Prices from ' + basisLabel() + otherModelNote(r)
+      : 'Model prices unavailable' }),
     S.ws.refsError && worksheetBasis() === 'history'
       ? el('span', { class: 'warnnote', text: 'Recent bids could not be loaded; check missing prices.' }) : null,
   ]);
@@ -3679,6 +3706,7 @@ function resultRow(l, judg, isOpen) {
   const currentSource = w.src === 'model' ? 'model_' + modelBasis() : w.src;
   const pinned = w.pickedHistory || (w.src || '').startsWith('model_');
   const cur = picks.find(p => p.v === currentSource && (w.src === 'model' || w.src === 'mobilization_pct'
+    || w.src === 'model_p50' || w.src === 'model_p70'
     || (p.price === w.raw && (!w.src_date || p.date === w.src_date)
       && (!w.src_label || p.label === w.src_label)))) || null;
   const sourceLabel = w.src === 'you' ? (w.src_label === 'Takeoff assumption' ? w.src_label : 'Your price') : pinned && isNum(w.raw)
@@ -3699,7 +3727,9 @@ function resultRow(l, judg, isOpen) {
         if (!pk) return;
         // the picked price, rounded per the worksheet's setting (wsLine)
         w.raw = pk.price;
-        w.src = pk.v.startsWith('model_') && worksheetBasis() !== 'history' ? 'model' : pk.v;
+        // the model chosen above follows that choice; the other model is
+        // pinned to this line (it stays when the choice above changes)
+        w.src = pk.v === 'model_' + worksheetBasis() ? 'model' : pk.v;
         w.pickedHistory = pk.v === 'history';
         w.src_label = pk.label;
         w.src_date = pk.date || '';
