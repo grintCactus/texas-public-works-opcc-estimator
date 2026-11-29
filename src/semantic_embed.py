@@ -35,7 +35,7 @@ INDEX_NAME = "semantic_desc_index.json"
 VECTORS_NAME = "semantic_desc_vectors.npy"
 MAX_LEN = 256
 THREADS = 2
-BATCH = 64
+BATCH = 16   # 300 lines: 0.6 s and +89 MB (64: 1.2 s, +425 MB; agent sem2)
 
 _CJK = ((0x4E00, 0x9FFF), (0x3400, 0x4DBF), (0x20000, 0x2A6DF), (0x2A700, 0x2B73F), (0x2B740, 0x2B81F),
         (0x2B820, 0x2CEAF), (0xF900, 0xFAFF), (0x2F800, 0x2FA1F))

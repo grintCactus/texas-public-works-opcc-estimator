@@ -75,22 +75,24 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: The forward accuracy quoted in the result's context line, on the owner's
 #: measure since round 30 (2026-11-29, local): the total of the ELIGIBLE lines
 #: (lump sums, not-covered lines and owner-set money out of both sides),
-#: municipal 2024-26 and TxDOT 2023-26 (bidder count as bid). From
-#: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
-#: code's forward run (p50fix/sem_install/fwd_installed_sem.json = agent sem2's SEM75 on the size-match base,
-#: reproduced by the install record for record).
+#: municipal 2024-26 and TxDOT 2023-26, each schedule priced with the bidder count
+#: a user could know before the bid (rule N1, the page's own suggestion; the owner,
+#: 2026-11-29: test with the expected bidders, not the count as bid). From
+#: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
+#: forward run with BIDDER_COUNT = "n1" (p50fix/bidders/fwd/fwd_n1_rb1.json: size
+#: match + semantic tier with its 100-letting start + TxDOT's recent-window blend).
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 233, "p50_median_error": 0.182,
-                  "p80_under": 0.124, "median_overshoot": 0.442,
-                  "as_of": "2026-11-29 (rounds 30-31 + size match + semantic tier, local)"},
+                  "lettings": 233, "p50_median_error": 0.180,
+                  "p80_under": 0.120, "median_overshoot": 0.433,
+                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
-              "lettings": 801, "p50_median_error": 0.145,
-              "p80_under": 0.135, "median_overshoot": 0.309,
-              "as_of": "2026-11-29 (rounds 30-31 + size match + semantic tier, local)"},
+              "lettings": 801, "p50_median_error": 0.150,
+              "p80_under": 0.130, "median_overshoot": 0.331,
+              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -99,8 +101,8 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7296], [0.85, 0.6524], [0.9, 0.5451], [0.95, 0.4549], [1.0, 0.3863], [1.05, 0.3348], [1.1, 0.2704], [1.15, 0.2361], [1.2, 0.1845], [1.25, 0.1459], [1.3, 0.1245], [1.35, 0.0987], [1.4, 0.0901], [1.45, 0.0815], [1.5, 0.073], [1.55, 0.0687], [1.6, 0.0644], [1.65, 0.0601], [1.7, 0.0515], [1.75, 0.0515], [1.8, 0.0429], [1.85, 0.0343], [1.9, 0.0343], [1.95, 0.03], [2.0, 0.03]],
-    "txdot": [[0.8, 0.804], [0.85, 0.7328], [0.9, 0.6542], [0.95, 0.5705], [1.0, 0.4919], [1.05, 0.4082], [1.1, 0.3196], [1.15, 0.2247], [1.2, 0.176], [1.25, 0.1323], [1.3, 0.1036], [1.35, 0.0824], [1.4, 0.0624], [1.45, 0.0537], [1.5, 0.04], [1.55, 0.0275], [1.6, 0.0237], [1.65, 0.0225], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.01], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
+    "municipal": [[0.8, 0.7511], [0.85, 0.6652], [0.9, 0.5579], [0.95, 0.4592], [1.0, 0.3991], [1.05, 0.3348], [1.1, 0.2747], [1.15, 0.2446], [1.2, 0.1845], [1.25, 0.1459], [1.3, 0.1116], [1.35, 0.103], [1.4, 0.0944], [1.45, 0.0858], [1.5, 0.0858], [1.55, 0.073], [1.6, 0.073], [1.65, 0.0644], [1.7, 0.0644], [1.75, 0.0515], [1.8, 0.0472], [1.85, 0.0429], [1.9, 0.0343], [1.95, 0.03], [2.0, 0.0258]],
+    "txdot": [[0.8, 0.799], [0.85, 0.7253], [0.9, 0.6355], [0.95, 0.5605], [1.0, 0.4894], [1.05, 0.4007], [1.1, 0.3034], [1.15, 0.2285], [1.2, 0.1648], [1.25, 0.1336], [1.3, 0.1011], [1.35, 0.0737], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0312], [1.6, 0.025], [1.65, 0.0225], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -3183,6 +3185,30 @@ class ProductionEngine:
         tp = t.get("price")
         bl = t.get("blend")                     # round 29: a thin city price
         close_price = price
+        cr = t.get("close_recent") or {}
+        ok_rc, p_all = True, None
+        if cr.get("w") is not None and price:
+            # CLOSE_RECENT (TxDOT): the newest window's price, blended in log
+            # terms with the same item's price over all its history
+            ok_w = abs(price - cr["window_price"]) <= 1e-9 * abs(price)
+            alls, va = set(cr.get("all_lets") or []), []
+            for k in cr.get("all_cells") or []:
+                key = (frozenset(k[0]), k[1], k[2])
+                for e in self.refs.entries(self.refs.members("tok", key)):
+                    if e["key"] not in alls or not (e["median_unit"] or 0) > 0:
+                        continue
+                    y = e["year"]
+                    if y not in esc_cache:
+                        ee = (E.escalation(self.tab, y, to_year, market)
+                              if (y and to_year) else None)
+                        esc_cache[y] = (ee or {}).get("factor") or 1.0
+                    va.append(e["median_unit"] * esc_cache[y])
+            p_all = statistics.median(va) if va else None
+            ok_rc = ok_w and bool(p_all) and \
+                abs(p_all - cr["all_price"]) <= 1e-9 * abs(p_all)
+            if p_all:
+                w = cr["w"]
+                price = math.exp(w * math.log(price) + (1 - w) * math.log(p_all))
         if bl and price:
             ok_close = abs(price - bl["close_price"]) <= 1e-9 * abs(price)
             w = bl["w_close"]
@@ -3190,6 +3216,7 @@ class ProductionEngine:
                              (1 - w) * math.log(bl["classic_price"]))
         else:
             ok_close = True
+        ok_close = ok_close and ok_rc
         ok_price = bool(tp and price and ok_close and
                         abs(price - tp) <= 1e-9 * abs(tp))
         n_let = len({e["key"] for e in ents})
@@ -3230,6 +3257,20 @@ class ProductionEngine:
                                   "item"}.get(bl.get("classic_key") or "",
                                               "from the usual tables"),
                            money(tp or 0), unit), 1)
+        if cr.get("w") is not None and p_all:
+            n_all = len(set(cr.get("all_lets") or []))
+            derivation = derivation.replace(
+                "%s/%s = the median" % (money(tp or 0), unit),
+                "%s/%s = %.0f%% of %s/%s, the median" % (
+                    money(tp or 0), unit, 100 * cr["w"],
+                    money(close_price or 0), unit), 1).replace(
+                " = %s/%s at market level" % (money(tp or 0), unit),
+                ", the newest %d months' projects; combined (in log terms) with "
+                "%.0f%% of %s/%s, the same item's price over all %d earlier "
+                "project%s = %s/%s at market level" % (
+                    cr.get("months") or 0, 100 * (1 - cr["w"]), money(p_all),
+                    unit, n_all, "" if n_all == 1 else "s", money(tp or 0),
+                    unit), 1)
         warning = None
         if (it.get("family") or "") in ("other", "needs_review", ""):
             warning = ("Generic match: this line falls in a catch-all "

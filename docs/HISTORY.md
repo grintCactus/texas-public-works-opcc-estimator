@@ -769,6 +769,39 @@ The owner changed what can go live: not only a more accurate total, but also, wi
   - **The app.** It embeds a new schedule's unseen descriptions on the spot with onnxruntime, which was already in the environment for OCR. The tokenizer is a plain-Python copy, so no new package was needed. The model (133 MB) and the vectors (55 MB) are local, unversioned files.
   - **The references panel** shows these lines as "a closely similar item" and reproduces their price from the listed lettings.
   - **Next.** Batch 2 (sem2's P70 arms, comparables, blend/spread, finer tiers, TxDOT) runs on this base.
+- **Batch 2, first results (2026-11-29 afternoon).**
+  - **sem2, round 2: installed.** SEM75_H100: the semantic tier waits for 100 municipal lettings of history. It passed rule v4 track T against SEM75: T1 0.2550 → 0.2507, P50 median error 18.2% → 17.5%, P70 deviation 30.6% → 29.0%. It halves the semantic tier's P70 cost against size match alone (+2.7 → +1.3 points). Post hoc. The alternative, a sem tier factor held at 0 until its weight reaches 50 (W50), also passed but was smaller.
+  - **spread: nothing installed.**
+    - Forward-fitted blend weights did not carry forward on the city, which confirms the fixed 0.5.
+    - TxDOT: a three-class weight (T_BW_S3) passed rule v4 (T1 −0.0046), but TxDOT P70 under in 2023 rose 34.5% → 38.8%.
+    - The P70 divisor by terciles of the comparables / line-part disagreement (A70_D_ter) met agent calib's P70 rule on the semantic base only. It is post hoc and waits for a check on the final base.
+    - A stored-field trap: `bid_part_lines` is recorded before round 31's tier factor.
+  - **A70_D_ter on the H100 base (sem2's replay): not installed.**
+    - It meets agent calib's P70 rule: P70 mean |ln| 0.3099 → 0.3029 (significant), median deviation 29.0% → 26.7% (interval crosses 0), unders 56 → 55, every year ≤ 30%; P50 and P80 untouched.
+    - Two warning signs:
+      - The gain needs D computed from the line part before the tier factor; with the line part the blend really used, it vanishes.
+      - Its three classes are not ordered: the middle class gets the widest P70.
+    - Kept as a candidate for the prospective check.
+  - **txdot: RB1 installed (TxDOT only).** RB1 blends half and half the same item's newest-window price (12, else 24, else 36 months; same quantity band; not in the open top band) with its all-history price.
+    - Totals: TxDOT T1 0.2221 → 0.2167 (significant), P50 median error 14.5% → 14.0%.
+    - Unit prices: E1 0.3983 → 0.3920 (significant).
+    - P80 under 108 → 105; P70 deviation 17.3% → 16.8%.
+    - City identical.
+    - Post hoc: the blend form came in an addendum.
+    - The window alone (RC1, RC2) cut T1 but made unit prices worse through gross misses from single recent lettings.
+    - Size match and tier factors for TxDOT did nothing there.
+    - TxDOT's P70 runs over 30% under in 2023 and 2026. The cause is the yearly P50 level, mostly the comparables half, not the margin.
+  - **cmp: nothing installed.** The four comparables arms each made the comparables price more accurate on its own but more like the line part, and the blend got worse:
+    - the median of five single-comparable prices;
+    - the comparable's median-bidder price;
+    - both together;
+    - eight comparables.
+    - The blend helps because the two halves' errors are partly independent.
+  - **The bidder count in back-tests (the owner's question).** Every back-test prices a letting with its own number of bidders as bid, which a user does not know beforehand.
+    - Priced with rule N1's pre-bid suggestion instead, N1 equals the actual count on only about 20% of lettings (mean miss 2.7 bidders city, 1.8 TxDOT).
+    - City: P50 median deviation 17.5% → 18.0%, P70 29.0% → 29.3%, P80 37.3% → 40.1% (P80 under 32 → 28).
+    - TxDOT: P50 14.5% → 15.8%, P70 17.3% → 18.4%, P80 26.6% → 27.9%.
+    - The pricing is the same; only the accuracy claim was optimistic.
 - **Screened offline and dropped.** The comparables blend weight (0.5 is best), recency-weighted centring (nothing on top of round 31), a bidder-count factor (does not carry forward), factors by item family.
 - **After.** At 18:23 the owner decided to pause optimization when this round finished.
 - **Local report.** `reports/p50_fix_round20.md`.

@@ -555,6 +555,26 @@ City T1 0.2647 → 0.2579, P70 median deviation 29.7% → 27.0%, E1 0.4816 → 0
   - P80 under 36 → 29;
   - but the P70 median deviation 27.0% → 29.7% and the P80 deviation 36.1% → 38.8%. This is a level effect: the forward centring rises about 2% because the 2020–21 lettings' ratios fall with the `sem` tier factor.
   - TxDOT is identical.
+- **Start rule (agent sem2's H100, installed the same day).** The tier prices nothing until its description cells hold 100 municipal lettings available before the schedule.
+  - In the back-test, that means after 2021-11. Before then the city history was thin, and the tier priced city lines mostly from TxDOT descriptions.
+  - A new schedule sees 576 municipal lettings, so its line prices are unchanged; only the forward constants change.
+  - Against the semantic tier without the rule (233 city lettings): T1 0.2550 → 0.2507 (significant), P50 median error 18.2% → 17.5%, P70 median deviation 30.6% → 29.0%, P80 deviation 39.3% → 37.3%, P80 under 29 → 32; unit prices identical.
+  - Against size match alone, the P70 cost falls from +2.7 to +1.3 points.
+  - The threshold was chosen from screens of these same lettings. A start anywhere from 2021-07 to 2023-01 gave similar gains. The rule is post hoc and carries the prospective check.
+
+**`CLOSE_RECENT`** (agent txdot's RB1, on since 2026-11-29, TxDOT lines only).
+- **What it changes.** A TxDOT line priced from the same item in its own quantity band takes the geometric mean of two prices:
+  - the same item's price in the newest window holding at least one letting (12 months, else 24, else 36);
+  - its price over all history, which is what the line got before.
+- **Where it does not apply.** The open top quantity band (25,000 and up), the other-band fallback and the city keep all history.
+- **Why the blend.** The window alone added gross misses from single recent lettings. Blending half and half removes them.
+- **Effect** (rule v4, 801 TxDOT lettings):
+  - totals: T1 0.2221 → 0.2167 (significant), P50 median error 14.5% → 14.0%;
+  - unit prices: E1 0.3983 → 0.3920 (significant);
+  - P80 under 108 → 105, P70 median deviation 17.3% → 16.8%;
+  - the city is identical.
+- **Post hoc.** The blend form was added after the first round. It carries the TxDOT prospective check (100 new lettings or 2027-03-31).
+- **References panel.** It reproduces both prices from the listed lettings.
 
 ## 3. Why this model and not another
 
