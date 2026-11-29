@@ -67,6 +67,10 @@ MUNI_REMOVAL_IDENTITY = False
 # beta reads eligible lines only.  Off = production before round 30.
 ELIGIBLE = False
 
+# Agent size (estimate_low_bid.SIZE_MATCH with "cmp"): set by calibrate_forward; DESC_SIZE = description -> size.
+SIZE_MATCH = None
+DESC_SIZE = {}
+
 
 def tokens(desc, market=None):
     """The registered line identity: item_tokens without the removal flag
@@ -252,6 +256,8 @@ def prepare(rows, avail, market, clean, never, min_items, E=None):
                 nonls += q * u
             lines.append({"iid": iid, "unit": un, "q": q, "u": u,
                           "rm": removal_only(dn), "ls": isls, "el": el})
+            if SIZE_MATCH:                        # agent size
+                lines[-1]["sz"] = DESC_SIZE.get(dn)
         low = d["bt"][next(iter(d["win"]))]
         county, ptype = txa.get(pk, ("", "")) if market == "txdot" else ("", "")
         wt = wtm.get(pk, "(blank)") if market == "municipal" else ptype
@@ -412,6 +418,8 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
         sm = ctx.sims(t, un) if (t and un) else []
         kinfo[ki] = {"t": t, "un": un, "rm": removal_only(dn),
                      "ls": (un or "").upper() in LS_UNITS, "sims": dict(sm)}
+        if SIZE_MATCH and SIZE_MATCH.get("cmp"):   # agent size
+            kinfo[ki]["szm"] = E._sm_line(tab, fam, un, dn, mk, DESC_SIZE.get(dn))
         if not sm:
             continue
         best = np.zeros(nL)
@@ -474,6 +482,7 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
         ls_pending = []
         for ki, q, p in rows:
             info = kinfo[ki]
+            szm = info.get("szm")
             cands = []
             for sc in comps:
                 S, _, _, ci, Oc = sc
@@ -485,6 +494,12 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
                         key = (-j, 0 if ln["rm"] == info["rm"] else 1,
                                abs(math.log(ln["q"]) - math.log(q))
                                if (ln["q"] > 0 and q > 0) else 99.0, li)
+                        if szm is not None:       # agent size
+                            c_ = E._sm_class(szm[1], ln.get("sz"),
+                                             szm[0].get("tol", 0.01))
+                            if c_ and szm[0].get("mode") == "refuse":
+                                continue
+                            key = (c_,) + key
                         if best is None or key < best[0]:
                             best = (key, ln, j)
                 if best is not None:
@@ -502,6 +517,9 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
             for S, Lc, ln, j in cands:
                 a = (min(2.0, max(0.5, (q / ln["q"]) ** beta))
                      if (q > 0 and ln["q"] > 0) else 1.0)
+                if szm is not None and E._sm_class(szm[1], ln.get("sz"),
+                                                   szm[0].get("tol", 0.01)):
+                    a *= (szm[1] / ln["sz"]) ** szm[2]   # agent size: prefer
                 pv.append((ln["u"] * a * e_of(Lc) * c_of(Lc), S * j))
             a = wmedian(pv) * q
             out.append((ki, q, a, True))

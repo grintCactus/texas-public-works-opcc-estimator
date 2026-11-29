@@ -606,6 +606,17 @@ RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
 TIER_FACTORS_SETTINGS = {"level": "letting", "tiers": "all",
                          "markets": ("municipal",), "k": 5.0}
 TIER_FACTORS = dict(TIER_FACTORS_SETTINGS)   # ON since round 31 (TT_A, local)
+
+# AGENT SIZE (handoff/scratchpad/p50fix/agent_size/PREREGISTRATION.md): SIZE_MATCH, the stated size of a line and
+# of the earlier lettings that price it must agree in the word tiers (or be carried across by F1's slope).
+SIZE_MATCH_SETTINGS = {"mode": "prefer", "families": None, "markets": ("municipal",),
+                       "cmp": True, "bucket": True, "tol": 0.01}   # families set below
+SIZE_MATCH = None
+SM_SIZE_FAMILIES = ("water_pipe", "sanitary_pipe", "storm_pipe", "encasement", "pipe_bursting", "box_culvert",
+                    "water_service", "sewer_service", "valve_hydrant", "valve_assembly", "manhole",
+                    "conc_pavement", "asphalt_pavement", "flex_base", "subgrade_stab")
+SIZE_MATCH_SETTINGS["families"] = SM_SIZE_FAMILIES
+SIZE_MATCH = dict(SIZE_MATCH_SETTINGS)   # ON since 2026-11-29 (agent size's SM_PFB, local)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
@@ -1514,9 +1525,18 @@ def production_b():
         g[n] = False
     cmp_mod.MUNI_REMOVAL_IDENTITY = False
     item_tokens.ABANDON_IDENTITY = item_tokens.ABANDON_FAMILY_KEY = False
+    old32 = item_tokens.SIZE_IDENTITY
+    item_tokens.SIZE_IDENTITY = None                # round 32
+    old33 = item_tokens.METHOD_IDENTITY
+    item_tokens.METHOD_IDENTITY = False             # round 33
+    old_sm = (g["SIZE_MATCH"], cmp_mod.SIZE_MATCH)
+    g["SIZE_MATCH"] = cmp_mod.SIZE_MATCH = None     # agent size
     try:
         yield
     finally:
+        g["SIZE_MATCH"], cmp_mod.SIZE_MATCH = old_sm
+        item_tokens.SIZE_IDENTITY = old32
+        item_tokens.METHOD_IDENTITY = old33
         for n, v in zip(B_RULE_SWITCHES, old):
             g[n] = v
         cmp_mod.MUNI_REMOVAL_IDENTITY = old_e
@@ -1806,6 +1826,13 @@ class Tables:
             pool_c, sizes_c = pool, sizes
         self.size_cells = (SizeCells(pool_c, sizes_c, avail)
                            if sizes_c is not None else None)
+        self.tok_sz = None
+        if SIZE_MATCH and sizes is not None:
+            # SIZE_MATCH: the same size maps calibrate_forward builds, before
+            # the comparables read them
+            self.tok_sz, dsz_ = _sm_sizes(pool, sizes, pool_c, sizes_c)
+            comparables.DESC_SIZE = dsz_
+            comparables.SIZE_MATCH = SIZE_MATCH
         self.comparables = comparables_pools(pool, avail)
         # T1: the mobilization ratio from the pool; D1 records and model
         # totals from the last calibrate_forward(write=True)
@@ -2079,6 +2106,112 @@ def _blend_thin(cf, tab, family, unit, quantity, size_bucket, to_year, market,
         cls.get("price_key"), 1 - w)
 
 
+def _sm_cfg(family, market, size_in):
+    """SIZE_MATCH's settings when they apply to this line, else None."""
+    cf = SIZE_MATCH
+    if not cf or not size_in or size_in <= 0:
+        return None
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal",)):
+        return None
+    fams = cf.get("families")
+    if fams is not None and _base_family(family or "") not in fams:
+        return None
+    return cf
+
+
+def _sm_class(s_t, s_o, tol):
+    """0: the same or an unknown size; 1: another size."""
+    if not s_o or s_o <= 0:
+        return 0
+    return 0 if abs(math.log(s_o / s_t)) <= tol else 1
+
+
+def _sm_k(tab, family, unit, description):
+    """SIZE_MATCH's exponent: F1's forward size slope of the line's family + unit at the tables' date."""
+    si = getattr(tab, "size_cells", None)
+    if si is None:
+        return 1.0 if _base_family(family or "") in SIZE_K_ONE else 0.0
+    return si.k_at(family_key(family, description), unit, getattr(tab, "D", None))[0]
+
+
+def _sm_line(tab, family, unit, description, market, size_in):
+    """(settings, line size, exponent) for a line SIZE_MATCH applies to, else None."""
+    cf = _sm_cfg(family, market, size_in)
+    if cf is None:
+        return None
+    return (cf, size_in, _sm_k(tab, family, unit, description))
+
+
+def _sm_obs(tab, sm, lst, mn):
+    """SIZE_MATCH in the close tiers.  lst = [(j, cell, obs)] -> (kept, scaled, n_other): kept = each cell's
+    same- or unknown-size observations (cells keeping >= mn lettings), scaled = every observation with its size
+    factor appended (1 for the same or an unknown size)."""
+    cf, s_t, kx = sm
+    tsz = getattr(tab, "tok_sz", None) or {}
+    tol = cf.get("tol", 0.01)
+    kept, scaled, nd = [], [], 0
+    for j, k, obs in lst:
+        by = tsz.get(k) or {}
+        ko, so = [], []
+        for o in obs:
+            s_o = by.get(o[1])
+            if _sm_class(s_t, s_o, tol):
+                nd += 1
+                so.append(o + ((s_t / s_o) ** kx,))
+            else:
+                ko.append(o + (1.0,))
+                so.append(o + (1.0,))
+        if ko and len({o[1] for o in ko}) >= mn:
+            kept.append((j, k, ko))
+        scaled.append((j, k, so))
+    return kept, scaled, nd
+
+
+def _sm_cell_size(tab, k):
+    """A word-match cell's size: the median of its lettings' sizes, lettings before the tables' date D."""
+    by = (getattr(tab, "tok_sz", None) or {}).get(k)
+    if not by:
+        return None
+    kind, D = getattr(tab, "tok_kind", None), getattr(tab, "D", None)
+    if kind is None or D is None:
+        ss = [s for s in by.values() if s]
+    else:
+        av = kind.av
+        ss = [s for pk, s in by.items() if s and av.get(pk, NEVER) < D]
+    return statistics.median(ss) if ss else None
+
+
+def _sm_hits(tab, sm, hits, hk):
+    """SIZE_MATCH in the word-match tier: hits [(j, price, row)] of cells hk -> the hits to use."""
+    cf, s_t, kx = sm
+    tol = cf.get("tol", 0.01)
+    cls = []
+    for h, k in zip(hits, hk):
+        s_c = _sm_cell_size(tab, k)
+        cls.append((_sm_class(s_t, s_c, tol), s_c))
+    if not any(c for c, _ in cls):
+        return hits, 0
+    keep = [h for h, (c, _) in zip(hits, cls) if not c]
+    if cf.get("mode") == "refuse" or keep:
+        return keep, 1
+    return [(h[0], h[1] * (s_t / s_c) ** kx, h[2]) for h, (c, s_c) in zip(hits, cls)], 2
+
+
+def _sm_bucket(tab, sm, out, p, fk, unit, bucket):
+    """SIZE_MATCH "bucket": a band or family cell's price x (line size / the cell's median size) ** k."""
+    cf, s_t, kx = sm
+    si = getattr(tab, "size_cells", None)
+    if not cf.get("bucket") or si is None or not bucket or not kx:
+        return p
+    s_c = si.size_ref((fk, unit, bucket), getattr(tab, "D", None))
+    if not s_c or s_c <= 0 or not _sm_class(s_t, s_c, cf.get("tol", 0.01)):
+        return p
+    fct = (s_t / s_c) ** kx
+    out["size_match"] = {"bucket_size": s_c, "k": kx, "factor": fct}
+    out["why"].append("size %g against the cell's median %g: x (%g/%g)^%.3f" % (s_t, s_c, s_t, s_c, kx))
+    return p * fct
+
+
 def _close_beta(tab, market):
     """Rounds 22-24: the comparables' within-item quantity slope for a market."""
     pools = getattr(tab, "comparables", None) or {}
@@ -2090,7 +2223,7 @@ def _close_beta(tab, market):
 
 
 def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
-                 tag="token_close", label="same item"):
+                 tag="token_close", label="same item", sm=None):
     """Rounds 22-24 (CLOSE_FIRST, FALLBACK_CLOSE): {out, why} pricing a line from
     the same (or a similar) item's earlier lettings, or None (the tiers).
     Forward tables cut at their date D; published tables at close_D (none)."""
@@ -2114,6 +2247,17 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
         if len({o[1] for o in obs}) < mn:
             continue
         (same if k[2] == qb0 else other).append((j, k, obs))
+    sm_note = None
+    if sm is not None:                          # agent size: SIZE_MATCH
+        ks_, ss_, n1_ = _sm_obs(tab, sm, same, mn)
+        ko_, so_, n2_ = _sm_obs(tab, sm, other, mn)
+        if n1_ + n2_:
+            if sm[0].get("mode") == "refuse" or ks_ or (ko_ and cf.get("other_bands")):
+                same, other = ks_, ko_
+                sm_note = {"other_size_obs": n1_ + n2_, "rule": "dropped"}
+            else:
+                same, other = ss_, so_
+                sm_note = {"other_size_obs": n1_ + n2_, "rule": "scaled", "k": sm[2]}
     sel, qadj = same, False
     if not sel and cf.get("other_bands"):
         sel, qadj = other, True
@@ -2123,11 +2267,14 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
     vals, ys, lets = [], [], set()
     jm = min(j for j, _, _ in sel)
     for j, k, obs in sel:
-        for dt, pk, pr, q, yr in obs:
+        for o_ in obs:
+            dt, pk, pr, q, yr = o_[:5]
             if not pr or pr <= 0:
                 continue
             esc = escalation(tab, yr, to_year, market) if yr else None
             f = (esc or {}).get("factor") or 1.0
+            if len(o_) > 5:                     # agent size: the size factor
+                f *= o_[5]
             if qadj and q and q > 0 and quantity and quantity > 0:
                 f *= min(2.0, max(0.5, (quantity / q) ** beta))
             vals.append(pr * f)
@@ -2137,7 +2284,11 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
     if not vals:
         return None
     n = len(lets)
-    return {"out": {"price_key": (tag + "_other_band" if qadj else tag),
+    if sm_note is not None:
+        cf_sm = {"size_match": sm_note}
+    else:
+        cf_sm = {}
+    return {"out": dict({"price_key": (tag + "_other_band" if qadj else tag),
                     "price": statistics.median(vals), "n_projects": n,
                     "usable": ("yes" if n >= 5 else "thin" if n >= 3
                                else "no"),
@@ -2147,7 +2298,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
                     "close_jmin": jmin, "close_beta": beta if qadj else None,
                     "close_cells": [[sorted(k[0]), k[1], k[2]]
                                     for _, k, _ in sel],
-                    "close_lets": sorted(lets)},
+                    "close_lets": sorted(lets)}, **cf_sm),
             "why": (label + " (Jaccard >= %.2f): %d earlier letting(s)%s, "
                     "each escalated from its own year"
                     % (jmin, n, " in other quantity bands, quantity-adjusted"
@@ -2198,12 +2349,14 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     # with dimensions as a hard constraint (18-inch pipe is not 24-inch pipe
     # however many trade words they share).
     qb0 = qty_shape.band_of(quantity) if quantity and quantity > 0 else ""
+    smx = (_sm_line(tab, family, unit, description, market, size_in)
+           if SIZE_MATCH else None)             # agent size
     if qb0 and unit and tab.ref_tok:
         t = item_tokens.tokens(description or "")
         if t:
             if CLOSE_FIRST:                      # rounds 22-23: the same item
                 cf = _close_first(tab, t, unit, qb0, quantity, to_year,
-                                  market)
+                                  market, sm=smx)
                 if cf is not None and BLEND_THIN:   # round 29
                     _blend_thin(cf, tab, family, unit, quantity, size_bucket,
                                 to_year, market, description, size_in)
@@ -2216,7 +2369,7 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 for k in tab.tok_inv.get(unit, {}).get(w, ()):
                     if k[2] == qb0:
                         cand.add(k)
-            hits = []
+            hits, hk_ = [], []
             for k in cand:
                 j = item_tokens.similar(t, k[0])
                 if j <= 0:
@@ -2226,6 +2379,10 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 np_ = _f(row.get("n_projects")) or 0
                 if pv and pv > 0 and np_ >= 2:
                     hits.append((j, pv, row))
+                    hk_.append(k)
+            sm_tok = 0
+            if smx is not None and hits:         # agent size: SIZE_MATCH
+                hits, sm_tok = _sm_hits(tab, smx, hits, hk_)
             if hits:
                 # T1 (C4, TxDOT): an exact word-set cell (Jaccard 1; at most
                 # one: the cells are keyed by word set, unit and band) with
@@ -2259,6 +2416,9 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 if row.get("cell_market") == "municipal":
                     out["muni_cell"] = True        # MC
                 out["price_key"] = "token_jaccard"
+                if sm_tok:
+                    out["size_match"] = {"rule": "dropped" if sm_tok == 1
+                                         else "scaled", "k": smx[2]}
                 out["token_match_jaccard"] = round(pick[0], 4)
                 out["token_candidates"] = len(hits)
                 out["usable"] = row.get("usable")
@@ -2291,7 +2451,7 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
         if t_fb:
             cf = _close_first(tab, t_fb, unit, qb0, quantity, to_year, market,
                               cfg=FALLBACK_CLOSE, tag="token_near",
-                              label="similar item")
+                              label="similar item", sm=smx)
             if cf is not None and BLEND_THIN:       # round 29
                 _blend_thin(cf, tab, family, unit, quantity, size_bucket,
                             to_year, market, description, size_in)
@@ -2352,6 +2512,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
             elif to_year:
                 out["why"].append("no index path %s -> %s" % (v, to_year))
             out["vintage_year"] = v
+            if smx is not None:                  # agent size: SIZE_MATCH bucket
+                p = _sm_bucket(tab, smx, out, p, _kb13[0], unit, _kb13[2])
             out["price"] = p
             # No band shape adjustment here, on purpose: the band is already
             # in the key, so applying a multiplier on top would move the price
@@ -2484,6 +2646,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     p = base
     if f1_factor is not None:
         p *= f1_factor
+    elif smx is not None:                        # agent size: SIZE_MATCH bucket
+        p = _sm_bucket(tab, smx, out, p, _k13[0], unit, _k13[2])
 
     # quantity shape, relative to the band the reference price sits in
     ref_qty = _f(row.get("qty_median"))
@@ -2899,14 +3063,10 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         out["bid_part_lines"] *= tf_scale
         out["tier_factor_scale"] = tf_scale
     out["bid_part"] = out["bid_part_lines"]
-    if n_unc:                  # coverage: the uncovered lines stay out of V2
-        keep = [i for i, t in enumerate(trace) if not t.get("uncovered")]
-        cm = _comparables_price(tab, [items[i] for i in keep],
-                                [trace[i] for i in keep], n_bidders, market,
-                                to_year, d, target)
-    else:
-        cm = _comparables_price(tab, items, trace, n_bidders, market, to_year,
-                                d, target)
+    with sm_desc_sizes((it.get("description"), it.get("size_in"))
+                       for it in items):
+        cm = _cmp_call(tab, items, trace, n_unc, n_bidders, market, to_year,
+                       d, target)
     if cm is not None:
         out["comparables"] = cm
         out["bid_part"] = math.sqrt(cm["cmp"] * out["bid_part_lines"])
@@ -3105,6 +3265,39 @@ def _not_covered_out(items, trace, uncov, quoted, n_unc, whole):
             "not_covered_why": why, "uncovered": uncov,
             "uncovered_share_lines": n_unc / len(items) if items else 0.0,
             "uncovered_quoted_total": quoted}
+
+
+@contextlib.contextmanager
+def sm_desc_sizes(pairs):
+    """SIZE_MATCH: a schedule line's own size for the comparables while one
+    call prices it (the web app passes raw descriptions, unknown to the
+    panel's map); only descriptions the map lacks, removed afterwards, so
+    no request leaves state behind."""
+    added = []
+    if SIZE_MATCH and SIZE_MATCH.get("cmp"):
+        for dsc_, sz_ in pairs:
+            sz_ = _f(sz_)
+            if (dsc_ and sz_ and sz_ > 0
+                    and dsc_ not in comparables.DESC_SIZE):
+                comparables.DESC_SIZE[dsc_] = sz_
+                added.append(dsc_)
+    try:
+        yield
+    finally:
+        for dsc_ in added:
+            comparables.DESC_SIZE.pop(dsc_, None)
+
+
+def _cmp_call(tab, items, trace, n_unc, n_bidders, market, to_year, d,
+              target):
+    """V2's comparables price for estimate(): the uncovered lines stay out."""
+    if n_unc:                  # coverage: the uncovered lines stay out of V2
+        keep = [i for i, t in enumerate(trace) if not t.get("uncovered")]
+        return _comparables_price(tab, [items[i] for i in keep],
+                                  [trace[i] for i in keep], n_bidders, market,
+                                  to_year, d, target)
+    return _comparables_price(tab, items, trace, n_bidders, market, to_year,
+                              d, target)
 
 
 def _comparables_price(tab, items, trace, n_bidders, market, to_year, d,
@@ -4397,6 +4590,12 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         pool_c, sizes_c = pool, sizes
     cells = _reference_cells(pool_c, sizes_c, avail)
     lsz = _line_sizes(pool, sizes) if sizes is not None else {}
+    tok_sz = None
+    if SIZE_MATCH:                               # agent size: SIZE_MATCH
+        assert sizes is not None, "SIZE_MATCH needs SIZE_FALLBACK's sizes"
+        tok_sz, dsz = _sm_sizes(pool, sizes, pool_c, sizes_c)
+        comparables.DESC_SIZE = dsz
+        comparables.SIZE_MATCH = SIZE_MATCH
     # P_L (round 13): the market levels from the training rows; built for
     # the leak guards whenever `fitted` is asked for, priced from only when
     # MUNI_TXDOT_LEVEL is on
@@ -4509,6 +4708,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.lowconf = lch
             ft.tier_factors = tfs                # round 31
             ft.tok_kind = kinds["tok"]          # rounds 22-24: _close_first
+            ft.tok_sz = tok_sz                  # agent size: SIZE_MATCH
             ft.tok_inv_all = cells.get("tok_inv_all")
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
@@ -4728,6 +4928,36 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             wr.writeheader()
             wr.writerows(rows_out)
     return rows_out, cov
+
+
+def _sm_sizes(pool, sizes, pool_c, sizes_c):
+    """SIZE_MATCH: (word cell -> letting -> median size of its rows, description -> size).  The size is the
+    parser's size_in, a function of the description (the most common value of its rows)."""
+    cnt = collections.defaultdict(collections.Counter)
+    for r, s in zip(pool, sizes):
+        if s is not None and s > 0:
+            cnt[r[9]][s] += 1
+    dsz = {dn: c.most_common(1)[0][0] for dn, c in cnt.items()}
+    del cnt
+    tokc, grp = {}, collections.defaultdict(lambda: collections.defaultdict(list))
+    for r in pool_c:
+        un, q, dn = r[3], r[5], r[9]
+        if not un or q is None:
+            continue
+        s = dsz.get(dn)
+        if s is None:
+            continue
+        bd = qty_shape.band_of(q)
+        if not bd:
+            continue
+        t = tokc.get(dn)
+        if t is None:
+            t = tokc[dn] = item_tokens.tokens(dn)
+        if not t:
+            continue
+        grp[(t, un, bd)][r[1]].append(s)
+    tsz = {k: {pk: statistics.median(v) for pk, v in by.items()} for k, by in grp.items()}
+    return tsz, dsz
 
 
 def scope_actual(d, ck, ok, unc, low):

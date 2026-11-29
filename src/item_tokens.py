@@ -137,6 +137,51 @@ site as is are be a an on at to by from of in
 """.split())
 _NUM = re.compile(r"\d+(?:\.\d+)?$")
 
+# ROUND 32 (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND32.md): SIZE_IDENTITY
+SIZE_IDENTITY = None          # None (off), "in" or "in_ft"
+SIZE_FLAG = "zzsize"
+_SIZE_IN = re.compile(r"(?<![\d/.])(\d+(?:\.\d+)?)\s*-?\s*(?:inches|inch|in\b|\")")
+_SIZE_FT = re.compile(r"(?<![\d/.])(\d+(?:\.\d+)?)\s*-?\s*(?:feet|foot|ft\b|\')")
+
+
+# ROUND 33 (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND33.md): METHOD_IDENTITY
+METHOD_IDENTITY = False
+METHOD_FLAG = "zzmeth"
+_TRENCHLESS = re.compile(r"\b(?:other\s+than\s+open\s*cut|bor(?:e|es|ed|ing)|jack(?:ed|ing)?|"
+                         r"tunnel\w*|microtunnel\w*|auger\w*|hdd|horizontal\s+directional|"
+                         r"directional(?:ly)?\s+drill\w*|trenchless)\b")
+_OPEN_CUT = re.compile(r"\bopen\s*-?\s*cut\b")
+
+
+def method(desc):
+    """Round 33: the installation method a description states: 'trenchless', 'open' or None."""
+    s = (desc or "").lower()
+    if _TRENCHLESS.search(s):
+        return "trenchless"
+    if _OPEN_CUT.search(s):
+        return "open"
+    return None
+
+
+def sizes(desc, mode=None):
+    """Round 32: the sizes a description states, as markers (zzsize24in)."""
+    mode = SIZE_IDENTITY if mode is None else mode
+    if not mode or not desc:
+        return frozenset()
+    s = desc.lower()
+    out = set()
+    pats = ((_SIZE_IN, "in"),) + (((_SIZE_FT, "ft"),) if mode == "in_ft" else ())
+    for rx, u in pats:
+        for m in rx.findall(s):
+            try:
+                f = float(m)
+            except ValueError:
+                continue
+            if f <= 0:
+                continue
+            out.add(SIZE_FLAG + (str(int(f)) if f == int(f) else m) + u)
+    return frozenset(out)
+
 
 def _fold(w):
     """Fold a plural, without mangling a word that already ends in -ss.
@@ -198,6 +243,12 @@ def tokens(desc, removal=None):
             w = _fold(w)
             if w and w not in STOP:
                 out.add(w)
+    if SIZE_IDENTITY and out:                 # round 32
+        out |= sizes(desc)
+    if METHOD_IDENTITY and out:               # round 33
+        m_ = method(desc)
+        if m_:
+            out.add(METHOD_FLAG + m_)
     # the flag joins only a set that already has content words: a bare
     # "remove existing" must not become an identity of its own
     if (REMOVAL_IDENTITY if removal is None else removal) and out \
@@ -240,6 +291,20 @@ def similar(a, b, thresh=THRESHOLD):
     na, nb = numbers(a), numbers(b)
     if na and nb and not (na & nb):
         return 0.0
+    if METHOD_IDENTITY:                       # round 33: stated methods must agree
+        ma = {x for x in a if x.startswith(METHOD_FLAG)}
+        mb = {x for x in b if x.startswith(METHOD_FLAG)}
+        if ma and mb and not (ma & mb):
+            return 0.0
+        if ma or mb:
+            a, b = a - ma, b - mb
+    if SIZE_IDENTITY:                         # round 32: stated sizes must agree
+        sa = {x for x in a if x.startswith(SIZE_FLAG)}
+        sb = {x for x in b if x.startswith(SIZE_FLAG)}
+        if sa and sb and not (sa & sb):
+            return 0.0
+        if sa or sb:
+            a, b = a - sa, b - sb
     if REMOVAL_IDENTITY and ((RM_FLAG in a) != (RM_FLAG in b)):
         return 0.0
     if ABANDON_IDENTITY and ((AB_FLAG in a) != (AB_FLAG in b)):

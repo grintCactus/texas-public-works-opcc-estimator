@@ -77,19 +77,19 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: (lump sums, not-covered lines and owner-set money out of both sides),
 #: municipal 2024-26 and TxDOT 2023-26 (bidder count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed
-#: code's forward run (round30/fwd31/fwd_TT_A.json, reproduced by the install).
+#: code's forward run (round30/install/fwd_installed.json = agent_size SM_PFB, reproduced by the install).
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 227, "p50_median_error": 0.185,
-                  "p80_under": 0.159, "median_overshoot": 0.451,
-                  "as_of": "2026-11-29 (rounds 30-31, local)"},
+                  "lettings": 227, "p50_median_error": 0.183,
+                  "p80_under": 0.159, "median_overshoot": 0.438,
+                  "as_of": "2026-11-29 (rounds 30-31 + size match, local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 801, "p50_median_error": 0.145,
               "p80_under": 0.135, "median_overshoot": 0.309,
-              "as_of": "2026-11-29 (rounds 30-31, local)"},
+              "as_of": "2026-11-29 (rounds 30-31 + size match, local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -98,7 +98,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7533], [0.85, 0.6608], [0.9, 0.5639], [0.95, 0.4978], [1.0, 0.3921], [1.05, 0.3436], [1.1, 0.2863], [1.15, 0.2379], [1.2, 0.2026], [1.25, 0.1718], [1.3, 0.1498], [1.35, 0.1366], [1.4, 0.0969], [1.45, 0.0881], [1.5, 0.0837], [1.55, 0.0793], [1.6, 0.0705], [1.65, 0.0617], [1.7, 0.0617], [1.75, 0.0617], [1.8, 0.0617], [1.85, 0.0573], [1.9, 0.0529], [1.95, 0.0352], [2.0, 0.0264]],
+    "municipal": [[0.8, 0.7709], [0.85, 0.6784], [0.9, 0.5815], [0.95, 0.511], [1.0, 0.3877], [1.05, 0.348], [1.1, 0.3084], [1.15, 0.2467], [1.2, 0.207], [1.25, 0.163], [1.3, 0.1542], [1.35, 0.1366], [1.4, 0.1145], [1.45, 0.0837], [1.5, 0.0749], [1.55, 0.0705], [1.6, 0.0573], [1.65, 0.0485], [1.7, 0.0485], [1.75, 0.0485], [1.8, 0.0485], [1.85, 0.0485], [1.9, 0.0396], [1.95, 0.0308], [2.0, 0.022]],
     "txdot": [[0.8, 0.804], [0.85, 0.7328], [0.9, 0.6542], [0.95, 0.5705], [1.0, 0.4919], [1.05, 0.4082], [1.1, 0.3196], [1.15, 0.2247], [1.2, 0.176], [1.25, 0.1323], [1.3, 0.1036], [1.35, 0.0824], [1.4, 0.0624], [1.45, 0.0537], [1.5, 0.04], [1.55, 0.0275], [1.6, 0.0237], [1.65, 0.0225], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.01], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -2437,6 +2437,9 @@ class ProductionEngine:
                             "same_owner": go, "same_work_type": gt,
                             "age_years": age, "age": ga}}
         return {"pool": pool, "ctx": ctx, "rec": rec, "keys": keys,
+                # SIZE_MATCH: the lines' own sizes, for price_at (as estimate)
+                "sm_sizes": [(it.get("description"), it.get("size_in"))
+                             for it in items],
                 "rows": rows, "W": W, "Wsum": Wsum, "kinfo": kinfo,
                 "scores": scores, "D": D, "fT": fT}
 
@@ -2473,9 +2476,10 @@ class ProductionEngine:
         t1 = getattr(self.tab, "t1", None) if (E.TXDOT_C4D1
                                                 and market == "txdot") else None
         fC = t1.f_candidate(self.tab, rec["date"]) if t1 is not None else None
-        return C.price_target(vctx, rec, view["keys"], self.tab, beta, gamma,
-                              E, target.get("owner"),
-                              target.get("work_type") or "", fC)
+        with E.sm_desc_sizes(view.get("sm_sizes") or ()):
+            return C.price_target(vctx, rec, view["keys"], self.tab, beta,
+                                  gamma, E, target.get("owner"),
+                                  target.get("work_type") or "", fC)
 
     def _similar(self, r, items, lines, market, target, to_year, n_bidders):
         """Up to MAX_SIMILAR cards: comparables.py's own top picks, in its
@@ -2665,6 +2669,22 @@ class ProductionEngine:
                     hits.append((j, pv, row, k))
             if not hits:
                 return None
+            smx = (E._sm_line(tab, family, unit, desc, market,
+                              _f(it.get("size_in")))
+                   if getattr(E, "SIZE_MATCH", None) else None)
+            flag_ = 0
+            if smx is not None:
+                # SIZE_MATCH: the hits the estimator kept or scaled
+                new_, flag_ = E._sm_hits(tab, smx, [h[:3] for h in hits],
+                                         [h[3] for h in hits])
+                if flag_ == 1:
+                    keep_ = {id(h[2]) for h in new_}
+                    hits = [h for h in hits if id(h[2]) in keep_]
+                elif flag_ == 2:
+                    hits = [(n_[0], n_[1], n_[2], h[3])
+                            for n_, h in zip(new_, hits)]
+                if not hits:
+                    return None
             exact = None
             if E.TXDOT_C4D1 and market == "txdot":
                 ex = [h for h in hits if h[0] >= 1.0 and
@@ -2682,9 +2702,13 @@ class ProductionEngine:
                     break
             if exact is not None:
                 pick = exact
+            pv0 = _f(pick[2].get("price_median"))
             return {"kind": "tok", "key": pick[3], "row": pick[2],
                     "jaccard": pick[0], "candidates": len(hits),
-                    "exact": exact is not None}
+                    "exact": exact is not None,
+                    # SIZE_MATCH: the picked cell carried to this line's size
+                    "sm_factor": (pick[1] / pv0 if (flag_ == 2 and pv0)
+                                  else None)}
         if pk == "family+unit+size+band":
             qb = E.qty_shape.band_of(q) if q > 0 else ""
             key = (fk, unit, sb, qb)
@@ -2939,6 +2963,19 @@ class ProductionEngine:
                          "cell's typical %.3g)" % (
                              f1, (cell["f1"] or {}).get("size") or 0,
                              (cell["f1"] or {}).get("size_ref") or 0))
+        smc = cell.get("sm_factor")
+        if smc:
+            price *= smc
+            steps.append("×%.3f for this line's size (the matched item is "
+                         "another size)" % smc)
+        smb = t.get("size_match") or {}
+        if smb.get("factor") and smb.get("bucket_size"):
+            # SIZE_MATCH: the cell's median size carried to this line's
+            price *= smb["factor"]
+            steps.append("×%.3f for this line's size (%g against the "
+                         "cell's median %g)" % (
+                             smb["factor"], _f(it.get("size_in")) or 0,
+                             smb["bucket_size"]))
         qf = t.get("qty_factor")
         if qf:
             price *= qf
@@ -3100,6 +3137,10 @@ class ProductionEngine:
         qadj = pk.endswith("_other_band")
         beta = t.get("close_beta") or 0.0
         q0 = _f(it.get("quantity"), 0.0) or 0.0
+        smn = t.get("size_match") or {}
+        s_t = _f(it.get("size_in"))
+        tsz = getattr(self.tab, "tok_sz", None) or {}
+        sm_tol = ((getattr(E, "SIZE_MATCH", None) or {}).get("tol", 0.01))
         esc_cache, vals, ents, seen = {}, [], [], set()
         for key in cells:
             for e in self.refs.entries(self.refs.members("tok", key)):
@@ -3111,6 +3152,11 @@ class ProductionEngine:
                           if (y and to_year) else None)
                     esc_cache[y] = (ee or {}).get("factor") or 1.0
                 f = esc_cache[y]
+                if smn.get("rule") == "scaled" and s_t:
+                    # SIZE_MATCH: an other-size letting carried to this size
+                    s_o = (tsz.get(key) or {}).get(e["key"])
+                    if E._sm_class(s_t, s_o, sm_tol):
+                        f *= (s_t / s_o) ** smn["k"]
                 if qadj and e["quantity"] and q0 > 0:
                     f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** beta))
                 vals.append(e["median_unit"] * f)
