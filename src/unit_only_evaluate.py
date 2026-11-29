@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from src.eligible_corpus import exclusion_reason
+from src.eligible_corpus import UNRESOLVED_SCOPE, exclusion_reason
 from src.eligible_evaluate import (
     ARMS, EXCLUDED, SPLITS, evaluate, incumbent_rates, index_rows, money, normalized, official_result,
     predict_case, require, same_money, schedule_positions, source_cell_error, summarize,
@@ -32,7 +32,8 @@ def bind_unit_evidence(case, result, prediction):
     schedule = schedule_positions(case)
     winner, quotes, _ = official_result(case, schedule)
     sources = index_rows(prediction.get("lines", []))
-    eligible = [key for key,row in schedule.items() if not exclusion_reason(row)]
+    reasons = {key: exclusion_reason(item) for key, item in schedule.items()}
+    eligible = [key for key, reason in reasons.items() if not reason or reason in UNRESOLVED_SCOPE]
     baseline, _ = incumbent_rates(case, eligible, schedule)
     for row in result["lines"]:
         key = row["row_id"]
@@ -45,7 +46,7 @@ def bind_unit_evidence(case, result, prediction):
         row["registered_unit_eligible"] = key in baseline
         if key in baseline:
             row["unit_diagnostic_incumbent"] = baseline[key]
-            row["original_unit_error"] = source_cell_error(item, quotes[winner][key])
+            row["original_unit_error"] = reasons[key] or source_cell_error(item, quotes[winner][key])
             row["candidate_verified_rate_position"] = (
                 source["status"] not in EXCLUDED and source.get("quantity") == item["quantity"]
                 and normalized(source.get("unit")) == normalized(item["unit"]))

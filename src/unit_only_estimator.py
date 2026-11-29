@@ -21,13 +21,14 @@ import sys
 
 if __package__:
     from . import eligible_corpus as scope, item_tokens
+    from .unit_source_identity import ambiguous_source, source_date_hold, source_identity
 else:
     import eligible_corpus as scope
     import item_tokens
+    from unit_source_identity import ambiguous_source, source_date_hold, source_identity
 
 LEVELS = ("p50", "p70", "p80")
-HOLDS = {"unknown_bid_scope", "unknown_payment_unit", "unit_conflict",
-         "ambiguous_original_payment_unit", "missing_or_invalid_quantity"}
+HOLDS = scope.UNRESOLVED_SCOPE
 PRECISE = {"precise", "day", "exact"}
 MIN_PROJECTS = 10
 MAX_QTY_RATIO = 4
@@ -89,9 +90,11 @@ def spec_for(desc, size, size_bucket, material):
 @dataclass(slots=True)
 class Position:
     project: str
+    source_id: str
     row_id: str
     number: str
     description: str
+    normalized_description: str
     day: date
     market: str
     family: str
@@ -110,7 +113,8 @@ def position(row, market, day, project, owner, rate=None):
     unit = scope._canonical_unit(row.get("unit"))
     spec = spec_for(normalized, numeric(row.get("size_in")), text_key(row.get("size_bucket")),
                     text_key(row.get("material")))
-    return Position(project, str(row.get("row_id", "")), str(row.get("item_no") or ""), desc, day,
+    return Position(project, source_identity(market, project), str(row.get("row_id", "")),
+                    str(row.get("item_no") or ""), desc, normalized, day,
                     market, sys.intern(fam), sys.intern(unit), numeric(row.get("quantity")),
                     spec, text_key(owner), rate, str(row.get("unit_evidence") or ""))
 
@@ -165,6 +169,10 @@ class UnitOnlyEstimator:
                     self.skip[reason or "imprecise_opening"] += 1
                     continue
                 day = date.fromisoformat(row["bid_date"])
+                if ambiguous_source(row["market"], row["project_key"]) or source_date_hold(
+                        row["market"], row["project_key"], day):
+                    self.skip["unverified_contract_or_opening"] += 1
+                    continue
                 p = position(row, row["market"], day, row["project_key"], row.get("owner"),
                              numeric(row["median_unit_price"]))
                 if p.quantity is None or p.quantity <= 0 or p.rate is None or p.rate < 0:
@@ -179,7 +187,7 @@ class UnitOnlyEstimator:
                         self.words[(*g, token)].add(p.spec)
                 self.by_spec[key].append(p)
                 self.by_unit[p.market, p.unit].append(p)
-                self.earliest[p.project] = min(self.earliest.get(p.project, day), day)
+                self.earliest[p.source_id] = min(self.earliest.get(p.source_id, day), day)
                 if p.rate > 0:
                     self.annual[(*key, math.floor(math.log2(p.quantity)), day.year)].append(p)
         for records in list(self.by_spec.values()) + list(self.by_unit.values()) + list(self.annual.values()):
@@ -189,6 +197,9 @@ class UnitOnlyEstimator:
         with self.path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
         return dict(inputs_sha256={self.path.name: digest}, skipped=dict(self.skip),
+                    independent_sources="Count confirmed contracts once across municipal document "
+                                        "aliases and repeated pages. Unresolved sections in one PDF "
+                                        "count as a single source. Retain original page keys for review.",
                     match="Same market, family, payment unit and compatible specifications. Quantity "
                           "within a factor of four and at least half the distinct specification words shared; "
                           "rank by wording similarity, newest opening, "
@@ -214,8 +225,8 @@ class UnitOnlyEstimator:
         stop = bisect.bisect_left(records, before, key=lambda p: p.day)
         projects = defaultdict(list)
         for p in records[start:stop]:
-            if p.project != exclude:
-                projects[p.project].append(p.rate)
+            if p.source_id != exclude:
+                projects[p.source_id].append(p.rate)
         if len(projects) < 2:
             return None
         return statistics.median(statistics.median(a) for a in projects.values())
@@ -226,31 +237,34 @@ class UnitOnlyEstimator:
         key = (ref.market, ref.unit, ref.family, ref.spec, math.floor(math.log2(ref.quantity)))
         factor = 1.0
         for year in range(ref.day.year, target.day.year):
-            a = self._annual_median((*key, year), first, target.day, target.project)
-            b = self._annual_median((*key, year+1), first, target.day, target.project)
+            a = self._annual_median((*key, year), first, target.day, target.source_id)
+            b = self._annual_median((*key, year+1), first, target.day, target.source_id)
             if a is None or b is None:
                 return 1.0, "insufficient_matched_annual_rates"
             factor *= b / a
         return factor, "matched_unit_rates"
 
-    def _reference(self, target, details):
+    def _reference(self, target, details, *, pools=None):
         first = lookback(target.day)
         per_project = {}
-        for spec, score in self._neighbors(target.market, target.unit, target.family, target.spec):
-            pool = self.by_spec[target.market, target.unit, target.family, spec]
+        if pools is None:
+            group = target.market, target.unit, target.family
+            pools = ((self.by_spec[(*group, spec)], score)
+                     for spec, score in self._neighbors(*group, target.spec))
+        for pool, score in pools:
             start = bisect.bisect_left(pool, first, key=lambda p: p.day)
             stop = bisect.bisect_left(pool, target.day, key=lambda p: p.day)
             for ref in pool[start:stop]:
-                if target.project and ref.project == target.project:
+                if ref.source_id == target.source_id:
                     continue
                 ratio = max(target.quantity, ref.quantity) / min(target.quantity, ref.quantity)
                 if ratio > MAX_QTY_RATIO:
                     continue
                 rank = (-score, -ref.day.toordinal(), ratio, not (target.owner and target.owner == ref.owner),
                         ref.project, ref.row_id)
-                prev = per_project.get(ref.project)
+                prev = per_project.get(ref.source_id)
                 if prev is None or rank < prev[0]:
-                    per_project[ref.project] = (rank, ref)
+                    per_project[ref.source_id] = (rank, ref)
         selected = sorted(per_project.values(), key=lambda r: r[0])[:3]
         adjusted, refs = [], []
         for rank, ref in selected:
@@ -273,7 +287,7 @@ class UnitOnlyEstimator:
             p = records[i]
             base = self._reference(p, False)[0]
             if base is not None and base > 0:
-                residual = (p.day, p.project, p.rate / base)
+                residual = (p.day, p.source_id, p.rate / base)
                 self.residuals[market, unit, p.family].append(residual)
                 self.residuals[market, unit, None].append(residual)
             i += 1
@@ -296,13 +310,23 @@ class UnitOnlyEstimator:
                 return p70, p80, n, "market_family_unit" if group else "market_unit"
         return None, None, n, "insufficient_market_unit_history"
 
+    def _check_target_opening(self, market, project, day):
+        source = source_identity(market, project)
+        if source_date_hold(market, project, day):
+            raise ValueError("Historical contract opening is unresolved or conflicts with the recorded date")
+        if ambiguous_source(market, project):
+            # A packet without a contract/page identifier could contain any of its dated lettings.
+            if any(k.startswith(source + "::") and earlier < day for k, earlier in self.earliest.items()):
+                raise ValueError("Identify the historical contract within the multi-contract packet")
+        if source in self.earliest and self.earliest[source] < day:
+            raise ValueError("Historical project's forecast must precede its observations")
+
     def estimate(self, items, bid_date, n_bidders=None, market="municipal",
                  project_key=None, owner=None, work_type=None):
         if market not in {"municipal", "txdot"}:
             raise ValueError("market must be municipal or txdot")
         day = date.fromisoformat(bid_date)
-        if project_key in self.earliest and self.earliest[project_key] < day:
-            raise ValueError("Historical project's forecast must precede its observations")
+        self._check_target_opening(market, project_key, day)
         lines = []
         eligible = []
         reasons = []
@@ -338,9 +362,9 @@ class UnitOnlyEstimator:
                 eligible.append(line)
             else:
                 identity = row.get("project_key") or ""
-                if identity in self.earliest and self.earliest[identity] < day:
-                    raise ValueError("Historical project's forecast must precede its observations")
                 target = position(row, market, day, identity, owner or row.get("owner"))
+                if identity != project_key and identity:
+                    self._check_target_opening(market, identity, day)
                 base, refs, available = self._reference(target, True)
                 eligible.append(line)
                 line.update(references=refs, reference_projects=len(refs), available_projects=available,
@@ -355,7 +379,7 @@ class UnitOnlyEstimator:
                     line["hold_reason"] = "zero_unit_basis_for_percentiles"
                     reasons.append("zero_unit_basis_for_percentiles")
                     continue
-                f70, f80, n, group = self._factors(market, target.unit, target.family, day, target.project)
+                f70, f80, n, group = self._factors(market, target.unit, target.family, day, target.source_id)
                 line.update(calibration_n=n, calibration_scope=group, p70_factor=f70, p80_factor=f80)
                 if f70 is None:
                     line["hold_reason"] = "insufficient_prior_unit_residuals"

@@ -20,11 +20,13 @@ import re
 
 if __package__:
     from . import unit_only_estimator as U
+    from .unit_wording_fallback import physical_key
 else:
     import unit_only_estimator as U
+    from unit_wording_fallback import physical_key
 
 BASES = ("median", "q25", "geometric")
-MATCHES = ("strict", "equivalent")
+MATCHES = ("strict", "equivalent", "safe_alias")
 
 # Equivalences of the item itself. Keep all remaining scope words, dimensions
 # and numbers; a reference is never accepted just because its family matches.
@@ -100,6 +102,7 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
         self.earliest = {}
         self.quote_stats = {}
         self.original_specs = {}
+        self.alias_positions = defaultdict(list)
         self.skip = defaultdict(int)
         self.residuals = defaultdict(list)
         self.processed = defaultdict(int)
@@ -112,6 +115,12 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
         for groups in (self.by_spec, self.by_unit, self.annual):
             for records in groups.values():
                 records.sort(key=lambda p: (p.day, p.project, p.row_id))
+        if self.matching == "safe_alias":
+            for records in self.by_unit.values():
+                for p in records:  # Each market/unit list is already date ordered.
+                    key = physical_key(p)
+                    if key[-1]:
+                        self.alias_positions[key].append(p)
 
     def _add_position(self, row):
         if "unit_raw" in row and not row["unit_raw"]:
@@ -120,12 +129,17 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
         if reason or row.get("date_precision") not in U.PRECISE:
             self.skip[reason or "imprecise_opening"] += 1
             return
+        day = date.fromisoformat(row["bid_date"])
+        if U.ambiguous_source(row["market"], row["project_key"]) or U.source_date_hold(
+                row["market"], row["project_key"], day):
+            self.skip["unverified_contract_or_opening"] += 1
+            return
         # Both statistics are from this physical pay position only.
         median = U.numeric(row["median_unit_price"])
         lower = U.numeric(row["q25_unit_price"])
         if lower is None or median is None or lower < 0 or lower > median:
             raise ValueError("Invalid within-item bid statistics")
-        p = U.position(row, row["market"], date.fromisoformat(row["bid_date"]), row["project_key"],
+        p = U.position(row, row["market"], day, row["project_key"],
                        row.get("owner"), rate_for(self.basis, median, lower))
         if p.quantity is None or p.quantity <= 0:
             raise ValueError("Invalid reference quantity")
@@ -146,7 +160,7 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
                 self.words[(*group, token)].add(p.spec)
         self.by_spec[cell].append(p)
         self.by_unit[p.market, p.unit].append(p)
-        self.earliest[p.project] = min(self.earliest.get(p.project, p.day), p.day)
+        self.earliest[p.source_id] = min(self.earliest.get(p.source_id, p.day), p.day)
         if p.rate > 0:
             self.annual[(*cell, math.floor(math.log2(p.quantity)), p.day.year)].append(p)
 
@@ -156,6 +170,13 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
             # Historical calibration positions already have canonical descriptions.
             target = replace(target, spec=equivalent_spec(target.description, target.spec))
         rate, refs, available = super()._reference(target, details)
+        mode = self.matching
+        if mode == "safe_alias":
+            mode = "strict"
+            if rate is None:
+                mode = "exact_alias_fallback"
+                pool = self.alias_positions.get(physical_key(target), ())
+                rate, refs, available = super()._reference(target, details, pools=[(pool, 1.0)])
         for ref in refs:
             key = (ref["project_key"], ref["row_id"])
             median, lower = self.quote_stats[key]
@@ -165,7 +186,7 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
                 ref["eligible_under_original_wording"] = score > 0
             ref["historical_basis_unit_price"] = ref["historical_median_unit_price"]
             ref.update(historical_median_unit_price=median, historical_q25_unit_price=lower,
-                       historical_price_basis=self.basis, matching=self.matching)
+                       historical_price_basis=self.basis, matching=mode)
         return rate, refs, available
 
     def estimate(self, *args, **kwargs):
@@ -178,6 +199,10 @@ class UnitPricingExperiment(U.UnitOnlyEstimator):
 
     def provenance(self):
         result = super().provenance()
+        if self.matching == "safe_alias":
+            result["fallback"] = ("Try equivalent construction abbreviations only if the strict "
+                                  "search finds no unit rate. Preserve scope, quantities, dimensions, "
+                                  "payment scale and market; compare the entire ordered description.")
         result.update(unit_observation_basis=self.basis, matching=self.matching,
                       quote_population="One quote per contractor per project pay position. "
                         "Q25 uses linear interpolation on sorted contractor unit bids; geometric "

@@ -38,6 +38,21 @@ class TestUnitOnlyDiagnostics(unittest.TestCase):
             self.assertEqual(metrics["unit_scope"]["comparable_original_units"],1)
             self.assertEqual(metrics["all_available_units_by_arm"]["incumbent"]["n"],1)
             self.assertEqual(metrics["paired_units"],0)
+            self.assertEqual(metrics["all_available_projects_by_arm"]["incumbent"]["n"], 1)
+            self.assertEqual(metrics["all_available_projects_by_arm"]["candidate"]["n"], 0)
+        self.assertEqual(result["official_eligible_subtotal"], 50)
+
+    def test_unresolved_printed_payment_cannot_be_removed_from_project_comparison(self):
+        case = example()
+        case["items"][0]["unit_raw"] = "?"
+        forecast = predict_case(case, Fake())
+        result = evaluate(case, forecast)
+        bind_unit_evidence(case, result, forecast)
+        self.assertIsNone(result["official_eligible_subtotal"])
+        for metrics in independent_percentiles([result]).values():
+            self.assertEqual(metrics["unit_scope"]["unverified_geometry_or_winning_cell"], 1)
+            self.assertEqual(metrics["all_available_projects_by_arm"]["incumbent"]["n"], 0)
+            self.assertEqual(metrics["all_available_projects_by_arm"]["candidate"]["n"], 0)
 
     def test_bad_winner_unit_can_never_enter_a_unit_metric(self):
         case = example()

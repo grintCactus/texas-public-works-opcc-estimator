@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 
-from src.eligible_corpus import bid_scope_reason, exclusion_reason, printed_unit_label
+from src.eligible_corpus import UNRESOLVED_SCOPE, bid_scope_reason, exclusion_reason, printed_unit_label
 from src.opcc_accuracy import QUANTILES, UNKNOWN_UNITS, _metrics, money
 
 
@@ -187,8 +187,7 @@ def evaluate(case, prediction):
                        winner_extension=obs.get("extension"), candidate=rates, issues=[])
             scope_reason = exclusion_reason(item)
             row["scope_reason"] = scope_reason or None
-            unresolved = scope_reason in {"unknown_bid_scope", "unknown_payment_unit", "unit_conflict",
-                                          "ambiguous_original_payment_unit", "missing_or_invalid_quantity"}
+            unresolved = scope_reason in UNRESOLVED_SCOPE
             if unresolved:
                 row["issues"].append(scope_reason)
             if bool(scope_reason) != excluded and not unresolved:
@@ -198,7 +197,7 @@ def evaluate(case, prediction):
             if excluded:
                 if line.get("market_unit") is not None or any(v is not None for v in rates.values()):
                     row["issues"].append("excluded_line_received_model_price")
-            else:
+            if not scope_reason or unresolved:
                 retained.append(key)
                 if (line.get("quantity") != item["quantity"] or
                         normalized(line.get("unit")) != normalized(item["unit"])):
@@ -215,12 +214,13 @@ def evaluate(case, prediction):
             result["lines"].append(row)
         if not retained:
             reasons.add("no_eligible_lines")
-        original_verified = all(not source_cell_error(schedule[k], quotes[winner][k]) for k in retained)
+        original_verified = all(not exclusion_reason(schedule[k])
+                                and not source_cell_error(schedule[k], quotes[winner][k]) for k in retained)
         result["official_eligible_subtotal"] = (math.fsum(quotes[winner][k]["extension"] for k in retained)
                                                if retained and original_verified else None)
         ranking = {}
         for name, col in quotes.items():
-            if retained and complete[name] and all(not source_cell_error(schedule[k], col[k]) for k in retained):
+            if original_verified and retained and complete[name] and all(not source_cell_error(schedule[k], col[k]) for k in retained):
                 ranking[name] = math.fsum(col[k]["extension"] for k in retained)
         result["eligible_basket_subtotals"] = dict(sorted(ranking.items(), key=lambda kv: kv[1]))
         result["basket_bidder_columns_held"] = sorted(set(quotes) - set(ranking))

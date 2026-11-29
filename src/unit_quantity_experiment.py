@@ -24,15 +24,15 @@ class UnitQuantityExperiment(UnitPricingExperiment):
         upper = bisect_left(records, before, key=lambda p: p.day)
         projects = defaultdict(list)
         for p in reversed(records[lower:upper]):
-            if p.project == target_project or p.rate <= 0:
+            if p.source_id == target_project or p.rate <= 0:
                 continue
-            if p.project not in projects and len(projects) == 20:
+            if p.source_id not in projects and len(projects) == 20:
                 continue
-            projects[p.project].append(p)
+            projects[p.source_id].append(p)
         count = len(projects)
         if count < 6:
             return 0.0, count, 0
-        dated = SimpleNamespace(day=before, project=target_project)
+        dated = SimpleNamespace(day=before, source_id=target_project)
         points = []
         for rows in projects.values():
             # Take a real observation near the project's median quantity.
@@ -55,7 +55,7 @@ class UnitQuantityExperiment(UnitPricingExperiment):
         for ref in references:
             p = self.positions[ref["project_key"], ref["row_id"]]
             cell = p.market, p.unit, p.family, p.spec
-            slope, n, pairs = self._quantity_slope(cell, target.day, target.project)
+            slope, n, pairs = self._quantity_slope(cell, target.day, target.source_id)
             factor = (target.quantity / p.quantity) ** slope
             before_quantity = ref["adjusted_unit_price"]
             adjusted = before_quantity * factor

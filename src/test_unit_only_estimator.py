@@ -37,6 +37,33 @@ def estimate(engine, rows=None, day="2025-04-01", **kwargs):
 
 
 class UnitOnlyEstimatorTests(unittest.TestCase):
+    def test_pages_of_same_municipal_tab_count_once_for_price_and_percentiles(self):
+        rows = [obs(i, "2025-01-02", 10 + i,
+                    project_key=f"external/city/one-tab.pdf::p{i}") for i in range(12)]
+        rows += [obs(20, "2024-12-01", 20), obs(21, "2025-01-01", 40)]
+        with TemporaryDirectory() as temp:
+            engine = write_records(Path(temp), rows)
+            line = estimate(engine)["lines"][0]
+            self.assertEqual(line["reference_projects"], 3)
+            self.assertEqual(line["available_projects"], 3)
+            self.assertEqual(line["calibration_n"], 2)
+            self.assertIsNone(line["unit_price_p70"])
+            selected = [r["project_key"] for r in line["references"]]
+            self.assertEqual(sum("one-tab.pdf" in k for k in selected), 1)
+            with self.assertRaisesRegex(ValueError, "forecast must precede"):
+                estimate(engine, project_key="external/city/one-tab.pdf::unseen-page")
+
+    def test_two_pages_cannot_supply_two_annual_observations(self):
+        rows = [obs(i, f"{year}-02-01", rate,
+                    project_key=f"external/city/tab-{year}.pdf::p{i}")
+                for year, rate in [(2024, 10), (2025, 30)] for i in range(3)]
+        with TemporaryDirectory() as temp:
+            engine = write_records(Path(temp), rows)
+            line = estimate(engine)["lines"][0]
+            self.assertEqual(line["reference_projects"], 2)
+            prior_year = next(r for r in line["references"] if r["bid_date"].startswith("2024"))
+            self.assertEqual(prior_year["inflation_basis"], "insufficient_matched_annual_rates")
+
     def test_cutoff_three_distinct_sources_and_simple_median(self):
         rows = [
             obs(1,"2023-04-01",1),

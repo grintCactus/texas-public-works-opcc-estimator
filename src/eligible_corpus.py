@@ -84,6 +84,8 @@ NONPHYSICAL = {"LS", "ALLOW", "ALW", "ALLOWANCE", "BA", "DOL", "DOLLAR", "DOLLAR
                "JOB", "LOT", "PCT", "PERCENT", "%", "SUM", "ALL", "DOLL", "DL"}
 EXCLUDED_STATUS = {"not_covered", "not_covered_whole", "uncovered", "no_coverage", "no_cover",
                    "new_item", "new_item_other", "owner_set"}
+UNRESOLVED_SCOPE = {"unknown_bid_scope", "unknown_payment_unit", "unit_conflict",
+                    "ambiguous_original_payment_unit", "missing_or_invalid_quantity"}
 UNCOVERED_CLASSES = {name for name, _ in coverage._CLASSES}
 
 
