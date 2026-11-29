@@ -726,7 +726,12 @@ class LowConfidence(unittest.TestCase):
                 self.assertEqual(g["label"], ep.LOWCONF_LABELS[cls])
                 ours = sum(l["amount_p50"] or 0 for l in r["lines"]
                            if l["lowconf_class"] == cls)
-                self.assertAlmostEqual(g["ours_p50"], ours, places=4)
+                if g["user_priced"]:
+                    # a lump sum is the user's price: nothing of the model's
+                    self.assertIsNone(g["ours_p50"])
+                    self.assertEqual(ours, 0)
+                else:
+                    self.assertAlmostEqual(g["ours_p50"], ours, places=4)
                 h = g["history"]
                 if h:
                     self.assertLessEqual(h["p25"], h["median"])
@@ -735,7 +740,9 @@ class LowConfidence(unittest.TestCase):
                                             E.LOWCONF_MIN_LETTINGS)
                     lo, hi = g["implied_range"]
                     self.assertLess(lo, hi)
-                    self.assertIn(g["position"], ("above", "below", "within"))
+                    self.assertIn(g["position"],
+                                  (None,) if g["user_priced"]
+                                  else ("above", "below", "within"))
 
     def test_panel_does_not_move_the_headline(self):
         r = estimate(CREEK)

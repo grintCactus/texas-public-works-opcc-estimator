@@ -33,7 +33,7 @@ Covers 2026-11-17 to 2026-11-22. The first handoff followed Round 20. The next d
 | Lump sum (LS) | A line bid as one amount. |
 | Owner-set allowance | A line whose amount the owner fixes. Added at face value. |
 | Not covered | A specialty line with almost no bid history. Not priced; listed for a vendor quote. |
-| Low confidence | A lump-sum line shown with a warning. Its price still counts. |
+| Low confidence | A lump-sum line shown with a warning. Since 2026-11-29 the model prices no lump sum: the user's price counts, and the earlier low bidders' share is shown as a guide. |
 | Centring | One level factor per market that makes the median of earlier (estimate ÷ low bid) equal to 1. |
 | Comparables blend | Geometric mean of the line-priced estimate and a price built from the five most similar earlier jobs. Called V2. |
 | Competition discount | f(N): the median of low total ÷ median bidder's total at bidder count N. |

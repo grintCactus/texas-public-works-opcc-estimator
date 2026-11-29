@@ -608,6 +608,10 @@ TIER_FACTORS_SETTINGS = {"level": "letting", "tiers": "all",
 TIER_FACTORS = dict(TIER_FACTORS_SETTINGS)   # ON since round 31 (TT_A, local)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
+# The owner (2026-11-29): "lump sums are mine: the model leaves them out, I enter them myself." LS_USER_PRICED:
+# estimate() prices no lump-sum line (scope_lump_sum), unless it carries owner-set money; the web app asks for the
+# user's price.  Back-tests leave these lines out already (SCOPE_UNIT_LINES), so every forward record is unchanged.
+LS_USER_PRICED = True
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
 DISC_ELIGIBLE_FILE = "competition_discount_eligible.csv"   # written by calibrate_forward
 INDEX_ELIGIBLE_FILE = "index_eligible.csv"                 # written by calibrate_forward
@@ -2636,6 +2640,20 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
             priced += 1
             n_fixed += 1
             continue
+        if LS_USER_PRICED and scope_lump_sum(it.get("family"), it.get("unit"),
+                                             it.get("description") or ""):
+            # a lump sum is the user's price, never the model's (the owner,
+            # 2026-11-29): no tier, no typical-line rule, no T1 share
+            trace.append({
+                "item": it.get("item_no") or it.get("description") or "",
+                "family": it.get("family") or "", "unit": it.get("unit") or "",
+                "quantity": q, "price": None, "price_key": None,
+                "usable": "no", "n_projects": 0, "lump_sum_user": True,
+                "allowance_like": allowance_like(it.get("family"), it.get("unit"),
+                                                 it.get("description") or ""),
+                "why": ["lump sum: priced by the user, not the model"]})
+            unpriced += 1
+            continue
         r = item_market_price(ptab, it["family"], it["unit"], q,
                               it.get("size_bucket") or "", to_year, market,
                               it.get("description") or "",
@@ -2701,6 +2719,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         for i, (it, t) in enumerate(zip(items, trace)):
             if t.get("fixed_amount") or t.get("uncovered"):
                 continue
+            if t.get("lump_sum_user"):
+                continue                   # the user's price (LS_USER_PRICED)
             if it.get("family") == "mobilization":
                 mob.append(i)
                 continue
@@ -3045,10 +3065,18 @@ def _attach_low_confidence(out, tab, items, market, target):
     for g in groups.values():
         if s50 is None:
             continue
-        g["ours_p50"] = g["ours_market"] * s50
-        g["ours_p80"] = g["ours_p50"] * m80 if m80 else None
-        g["share_of_p50"] = g["ours_p50"] / el if el else None
-        rest = el - fx - g["ours_p50"]
+        # no line of the class priced by the model (LS_USER_PRICED: a lump
+        # sum is the user's price): ours stays blank, with no position; the
+        # history range stays as the user's guide
+        g["user_priced"] = not g["ours_market"] > 0
+        if g["user_priced"]:
+            g["ours_p50"] = g["ours_p80"] = g["share_of_p50"] = None
+            rest = el - fx
+        else:
+            g["ours_p50"] = g["ours_market"] * s50
+            g["ours_p80"] = g["ours_p50"] * m80 if m80 else None
+            g["share_of_p50"] = g["ours_p50"] / el if el else None
+            rest = el - fx - g["ours_p50"]
         g["rest_p50"] = rest
         h = (hist.at(market, g["class"], rest, D)
              if (hist is not None and rest > 0) else None)
@@ -3058,8 +3086,10 @@ def _attach_low_confidence(out, tab, items, market, target):
                         for x in (h["p25"], h["median"], h["p75"]))
             g["implied_p50_range"] = (rng[0], rng[2])
             g["implied_p50_median"] = rng[1]
-            g["position"] = ("above" if g["ours_p50"] > rng[2] else
-                             "below" if g["ours_p50"] < rng[0] else "within")
+            if not g["user_priced"]:
+                g["position"] = ("above" if g["ours_p50"] > rng[2] else
+                                 "below" if g["ours_p50"] < rng[0] else
+                                 "within")
     out["low_confidence"] = {
         "label": LOWCONF_LABEL, "headline_unchanged": True,
         "history": ("low bidders of %s lettings before %s"
@@ -5185,8 +5215,23 @@ def _selftest():
                                  "quantity": 1,
                                  "description": "construction contingency"}],
                    4, "municipal", "2026")
-    chk("10 an allowance priced off other projects is flagged",
-        any("owner-set allowances" in w for w in r11["warnings"]), True)
+    chk("10 an allowance without its amount is left to the user "
+        "(LS_USER_PRICED: no lump sum is priced by the model)",
+        (r11["trace"][-1].get("price"), r11["trace"][-1].get("lump_sum_user")),
+        (None, True))
+    g10 = globals()
+    old10 = g10["LS_USER_PRICED"]
+    g10["LS_USER_PRICED"] = False
+    try:
+        r11b = estimate(t6, items + [{"family": "contingency", "unit": "LS",
+                                      "quantity": 1,
+                                      "description": "construction contingency"}],
+                        4, "municipal", "2026")
+    finally:
+        g10["LS_USER_PRICED"] = old10
+    chk("10 with LS_USER_PRICED off, an allowance priced off other projects "
+        "is flagged", any("owner-set allowances" in w for w in r11b["warnings"]),
+        True)
     chk("10 bids prove owner-set money when identical",
         is_owner_fixed([50000, 50000, 50000], "contingency", "LS",
                        "construction contingency"), True)
@@ -5522,7 +5567,20 @@ def _selftest():
          == "mobilization_ratio", r22["discount"]["f"]), (True, False, 0.7))
     t22.t1.mob.lets = ["2024-01-01"] * MOB_MIN_LETTINGS
     r22 = estimate(t22, it22, 4, "txdot")
-    chk("22 TxDOT: mobilization = r x S, total and bid part follow",
+    chk("22 TxDOT, LS_USER_PRICED: mobilization is the user's price; the "
+        "total is the rest of the schedule",
+        (r22["trace"][1].get("price"), r22["trace"][1].get("lump_sum_user"),
+         r22["trace"][1].get("price_key"), round(r22["market_total"], 9)),
+        (None, True, None, round(S22, 9)))
+    g22 = globals()
+    old22 = g22["LS_USER_PRICED"]
+    g22["LS_USER_PRICED"] = False
+    try:
+        r22 = estimate(t22, it22, 4, "txdot")
+    finally:
+        g22["LS_USER_PRICED"] = old22
+    chk("22 TxDOT, LS_USER_PRICED off: mobilization = r x S, total and bid "
+        "part follow",
         (r22["trace"][1]["price_key"], round(r22["trace"][1]["price"], 9),
          round(r22["market_total"], 9), round(r22["bid_part"], 9)),
         ("mobilization_ratio", round(r_mob[0] * S22, 9),
@@ -5898,15 +5956,31 @@ def _selftest():
             "quantity": 1, "amount": 10000.0,
             "description": "construction contingency"}]
     with pricing_rule(comparables=False):
-        on27 = estimate(t27, s27, 4, "municipal", "2025",
-                        target={"date": "2025-06-01"})
-        g = globals()
-        g["LOWCONF"] = False
-        try:
-            off27 = estimate(t27, s27, 4, "municipal", "2025",
-                             target={"date": "2025-06-01"})
-        finally:
-            g["LOWCONF"] = True
+        u27 = estimate(t27, s27, 4, "municipal", "2025",
+                       target={"date": "2025-06-01"})
+    uu27 = ((u27.get("low_confidence") or {}).get("lines") or [{}])[0]
+    chk("27 LS_USER_PRICED: the mobilization is the user's price -- ours "
+        "blank, no position, the history range kept for the user",
+        (u27["trace"][0].get("price"), uu27.get("user_priced"),
+         uu27.get("ours_p50"), uu27.get("position"),
+         bool(uu27.get("implied_p50_range")),
+         round(uu27.get("rest_p50") or 0, 2)),
+        (None, True, None, None, True,
+         round(u27["expected_low"] - 10000.0, 2)))
+    g = globals()
+    g["LS_USER_PRICED"] = False      # the block's arithmetic on a model price
+    try:
+        with pricing_rule(comparables=False):
+            on27 = estimate(t27, s27, 4, "municipal", "2025",
+                            target={"date": "2025-06-01"})
+            g["LOWCONF"] = False
+            try:
+                off27 = estimate(t27, s27, 4, "municipal", "2025",
+                                 target={"date": "2025-06-01"})
+            finally:
+                g["LOWCONF"] = True
+    finally:
+        g["LS_USER_PRICED"] = True
     lc27 = (on27.get("low_confidence") or {}).get("lines") or [{}]
     m27 = lc27[0]
     pm27 = sum(tt["price"] * tt["quantity"] for tt in on27["trace"]
@@ -5942,9 +6016,13 @@ def _selftest():
     t27b = Tables.__new__(Tables)
     t27b.__dict__.update(t27.__dict__)
     del t27b.__dict__["lowconf"]
-    with pricing_rule(comparables=False):
-        nb27 = estimate(t27b, s27, 4, "municipal", "2025",
-                        target={"date": "2025-06-01"})
+    g["LS_USER_PRICED"] = False
+    try:
+        with pricing_rule(comparables=False):
+            nb27 = estimate(t27b, s27, 4, "municipal", "2025",
+                            target={"date": "2025-06-01"})
+    finally:
+        g["LS_USER_PRICED"] = True
     nl27 = nb27["low_confidence"]["lines"][0]
     chk("27 bare tables (no history): ours shown, no range, same P50",
         (nl27.get("history"), "implied_p50_range" in nl27,
@@ -6293,6 +6371,10 @@ def _selftest():
         (TIER_FACTORS["level"], tuple(TIER_FACTORS["markets"])),
         ("letting", ("municipal",)))
 
+    # 44. a lump sum is the user's price (LS_USER_PRICED): a removal line in LS
+    #     gets no typical-line price, a unit-priced removal line still does
+    chk("44 lump sums are never priced by the model", LS_USER_PRICED, True)
+
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok
 
@@ -6549,17 +6631,21 @@ def print_low_confidence(r):
         print("  [%s] %s  -- items %s"
               % (g["status"], g["label"],
                  ", ".join(str(x) for x in g["items"][:6] if x) or "-"))
-        if g.get("ours_p50") is None:
+        if g.get("user_priced"):
+            print("      ours         none: your price (the model prices no "
+                  "lump sum)")
+        elif g.get("ours_p50") is None:
             print("      ours: market level %.2f (no P50 to place it in)"
                   % g["ours_market"])
             continue
-        print("      ours in P50  %14.2f   (%.1f%% of P50; P80 level %s; "
-              "market level %.2f%s)"
-              % (g["ours_p50"], 100 * (g.get("share_of_p50") or 0),
-                 ("%.2f" % g["ours_p80"]) if g.get("ours_p80") else "-",
-                 g["ours_market"],
-                 "; %d line(s) NOT PRICED" % g["unpriced"]
-                 if g["unpriced"] else ""))
+        else:
+            print("      ours in P50  %14.2f   (%.1f%% of P50; P80 level %s; "
+                  "market level %.2f%s)"
+                  % (g["ours_p50"], 100 * (g.get("share_of_p50") or 0),
+                     ("%.2f" % g["ours_p80"]) if g.get("ours_p80") else "-",
+                     g["ours_market"],
+                     "; %d line(s) NOT PRICED" % g["unpriced"]
+                     if g["unpriced"] else ""))
         h = g.get("history")
         if not h:
             print("      history: fewer than %d earlier lettings with this "
@@ -6573,6 +6659,8 @@ def print_low_confidence(r):
                  if h["scope"] == "size" else "all job sizes"))
         print("      implied      %14.2f  ~ %.2f   (median %.2f)"
               % (lo, hi, g["implied_p50_median"]))
+        if not g.get("position"):
+            continue
         print("      -> %s"
               % {"above": "ours is ABOVE the historical range (%.1fx its "
                           "median): the P50 is likely on the high side"

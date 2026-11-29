@@ -170,8 +170,8 @@ def totals(result: dict, ws: dict) -> dict:
             if below_subtotal(l) or l.get("status") == "owner_set":
                 continue
             w = by.get(str(l.get("row_id"))) or {}
-            if w.get("src") not in ("you", "quote"):
-                continue
+            if w.get("src") not in ("you", "quote", "mobilization_pct"):
+                continue                 # yours: typed, quoted, or your mobilization %
             a = line_amount(l, w)
             if a is None:
                 continue

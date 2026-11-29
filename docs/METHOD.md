@@ -291,7 +291,7 @@ Example: a 48-inch main went from $47/LF to $721/LF (the median bid on that line
 
 - Token table: a removal-only description carries the flag token `zzremoval`.
 - Band and family tables: a removal-only row is filed under family + `#rm`, so removal and new work never share a cell. The quantity-shape table is still read by the plain family.
-- A removal-only line with no `#rm` cell is never priced as new work. It gets the schedule's **typical line amount**: the median amount of the schedule's directly priced lines that are neither lump sums nor owner-set.
+- A removal-only line with no `#rm` cell is never priced as new work. It gets the schedule's **typical line amount**: the median amount of the schedule's directly priced lines that are neither lump sums nor owner-set. Since 2026-11-29 a lump-sum line never gets it (`LS_USER_PRICED`, section 2.10).
 
 Why: "remove" and "existing" are stop words, so a removal price of $14/LF could price new pipe bid at $82–155/LF. In the municipal 2024–26 back-test, removal-only lines summed to 1.42× their own median bids before F2 and 0.82× after.
 
@@ -460,6 +460,7 @@ r = estimate(tab, items, n_bidders, market, to_year,
 - **Bidder count.** When none is given, rule N1 supplies the median count of earlier lettings of the same market, work type and size class. The first cell with at least 10 lettings wins; otherwise 4.
 - **Forbidden inputs.** A request carrying an OPCC or engineer's-estimate field is rejected (`FORBIDDEN_INPUTS`).
 - **`MARKET_ACCURACY`**, the accuracy quoted beside a result, is a hand-kept copy of the README table. **`UNDER_CURVE`** says how often m × P50 came in under the low bid, for m from 0.80 to 2.00 (municipal: 0.4213 at 1.00, 0.2936 at 1.10). It drives the contingency guide. Both must be regenerated after every data build.
+- **Lump sums are the user's price (`LS_USER_PRICED`, the owner, 2026-11-29).** `estimate()` prices no lump-sum line (`scope_lump_sum`: units LS, L.S., LUMP SUM, LOT, JOB, and mobilization in any unit) unless it carries owner-set money: no tier price, no typical line amount, no TxDOT mobilization share. The page asks for the user's price before Estimate (mobilization: the user's percentage), and every total counts it. Back-tests are unchanged: their schedules leave these lines out already (`SCOPE_UNIT_LINES`). The low-confidence block shows no model amount for such a class, only the earlier low bidders' share as a guide.
 - **Display.** The page shows up to four of the five comparables (`MAX_SIMILAR = 4`), flags a line that carries at least 15% of P50 on fewer than 3 earlier lettings, and offers converted-unit prices as hints. None of this changes P50 or P80.
 
 ### 2.11 A worked public example, with its lesson

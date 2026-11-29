@@ -2383,6 +2383,8 @@ class ProductionEngine:
             "implied_range": list(rng) if rng else None,
             "implied_median": g.get("implied_p50_median"),
             "position": g.get("position"),
+            # a lump sum is the user's price: no model amount to place
+            "user_priced": bool(g.get("user_priced")),
         }
 
     # -- similar past projects (the comparables) -----------------------------
