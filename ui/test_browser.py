@@ -596,62 +596,38 @@ class PageInteractions(unittest.TestCase):
                 self.assertFalse(page.evaluate("() => S.stale"))
                 self.assertEqual(errors, [])
 
-    def test_pay_item_outlook_uses_dated_unadjusted_bids(self):
-        """Show a conditional direction from comparable project medians in bid-date order."""
+    def test_model_references_show_only_prices_at_bid_date(self):
         for engine in self.engines:
-            with self.subTest(engine=engine):
-                page, errors = self.takeoff_page(engine)
-                page.fill("#in-biddate", "2026-11-24")
-                page.press("#in-biddate", "Tab")
-                page.click("#btn-estimate")
-                page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
-                before = page.evaluate("() => wsDoc().model")
-                row = page.locator('#result-body tr[data-line="r6"]')
-                detail = page.locator("#detail-r6")
-                outlook = detail.locator(".price-outlook")
-                row.press("Enter")
-                self.assertTrue(outlook.is_visible())
-                self.assertTrue(outlook.evaluate("""e => Boolean(e.compareDocumentPosition(
-                    e.closest('tr').querySelector('.history-evidence')) & Node.DOCUMENT_POSITION_FOLLOWING)"""))
-                dates = ["2025-03-10", "2025-09-12", "2026-06-02"]
-                cases = [
-                    ([70, 80, 90], dates, True, "May rise"),
-                    ([90, 80, 70], dates, True, "May fall"),
-                    ([80, 80, 80], dates, True, "May stay level"),
-                    ([70, 90, 80], dates, True, "No clear direction"),
-                    ([70, 80], dates[:2], True, "No clear direction"),
-                    ([70, 80, 90], [dates[0], dates[0], dates[2]], True, "No clear direction"),
-                    ([70, 80, 90], ["2024-11-23", *dates[1:]], True, "No clear direction"),
-                    ([70, 80, 90], dates, False, "May rise"),
-                ]
-                for rates, bid_dates, adjusted, direction in cases:
-                    with self.subTest(raw_medians=rates, dates=bid_dates, adjusted=adjusted):
-                        page.evaluate("""([rates, dates, adjusted]) => {
-                            const item = S.result.lines.find(l => l.row_id === 'r6');
-                            const refs = rates.map((rate, i) => ({
-                                key: 'public-outlook-' + i, project: 'Public test project ' + i,
-                                date: dates[i],
-                                item: item.description, unit: item.unit, quantity: item.quantity,
-                                median_unit: rate, adjusted_median: adjusted ? 160 - rate : null,
-                                escalation: adjusted ? (160 - rate) / rate : null
-                            }));
-                            // Return newest first and make adjusted prices move the other way.
-                            const available = refs.length === 3 && adjusted;
-                            S.ws.refs.r6.history_price = {
-                                status: available ? 'available' : 'insufficient',
-                                bid_date: S.resultReq.bid_date, window_start: '2024-11-24', target_year: 2026,
-                                n_projects: refs.length, references: refs.reverse(), unit_price: available ? 80 : null
-                            };
-                            renderWsNow();
-                        }""", [rates, bid_dates, adjusted])
-                        self.assertEqual(outlook.locator("strong").inner_text(), direction)
-                        self.assertIn("2026-11-24", outlook.inner_text())
-                        if direction == "May rise":
-                            evidence = outlook.locator("p").inner_text()
-                            self.assertLess(evidence.index("$70.00"), evidence.index("$80.00"))
-                            self.assertLess(evidence.index("$80.00"), evidence.index("$90.00"))
-                self.assertEqual(page.evaluate("() => wsDoc().model"), before)
-                self.assertEqual(errors, [])
+            for width in (1280, 390):
+                with self.subTest(engine=engine, width=width):
+                    page, errors = self.takeoff_page(engine, width=width)
+                    page.fill("#in-biddate", "2026-11-24")
+                    page.press("#in-biddate", "Tab")
+                    page.click("#btn-estimate")
+                    page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
+                    model = page.evaluate("() => wsDoc().model")
+                    row = page.locator('#result-body tr[data-line="r5"]')
+                    detail = page.locator("#detail-r5")
+                    row.press("Enter")
+                    page.wait_for_selector('[data-refs="r5"][data-loaded="1"]')
+
+                    for basis in ("p50", "p70"):
+                        card = page.locator(f'#r-headline button[data-basis="{basis}"]')
+                        card.click()
+                        page.wait_for_selector(f'#r-headline button[data-basis="{basis}"][aria-pressed="true"]')
+                        table = detail.get_by_role("table", name="Historical unit bids by project")
+                        reference = table.get_by_role("row").filter(has_text="2406-104")
+                        average = reference.locator('td[data-label="Average bid $/unit"]')
+                        median = reference.locator('td[data-label="Median bid $/unit"]')
+                        self.assertEqual(average.inner_text(), "$350.65")
+                        self.assertEqual(median.inner_text(), "$190.00")
+                        self.assertNotIn("2026 dollars", table.inner_text())
+                        self.assertNotIn("$187.03", table.inner_text())
+                        self.assertEqual(detail.locator(".price-outlook").count(), 0)
+                        self.assertTrue(detail.locator(".history-evidence").is_visible())
+
+                    self.assertEqual(page.evaluate("() => wsDoc().model"), model)
+                    self.assertEqual(errors, [])
 
     def test_model_selection_updates_automatic_rates_and_exports(self):
         """Start at P70, switch every automatic line, and retain deliberate overrides."""

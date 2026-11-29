@@ -3477,7 +3477,7 @@ function resultRow(l, judg, isOpen) {
     + (l.amount_missing ? ' st-amount-missing' : '') + (judg.length ? ' judgrow' : ''),
     tabindex: '0', 'aria-expanded': String(open0), 'aria-controls': 'detail-' + l.row_id,
     'data-fk': focusKey('ws', l.row_id, 'row'),
-    title: 'Open the price outlook and earlier bids \u00b7 drag to move the line' });
+    title: 'Open earlier bids \u00b7 drag to move the line' });
   const toggle = () => {
     const d = $('tr[data-detail="' + CSS.escape(l.row_id) + '"]');
     if (!d) return;
@@ -3636,46 +3636,6 @@ function resultRow(l, judg, isOpen) {
   return tr;
 }
 
-function priceOutlook(l, hp) {
-  const bidDate = hp?.bid_date || S.resultReq?.bid_date;
-  const box = el('section', { class: 'price-outlook' });
-  const show = (direction, reason) => {
-    box.append(
-      el('h5', {}, [bidDate ? 'Price outlook for ' + bidDate : 'Bid-date price outlook',
-        el('strong', { text: direction })]),
-      el('p', { text: reason }));
-    return box;
-  };
-  if (l.status !== 'priced' || engineerInput(l) || hp?.status === 'ineligible') {
-    return show('Not applicable', 'This item needs a project-specific price.');
-  }
-  if (!hp && S.ws.refsError) return show('Unavailable', 'Recent bids could not be loaded.');
-  if (!hp && !S.ws.refs) return show('Loading', 'Checking recent bids.');
-  if (hp?.status === 'engineer_review') {
-    return show('No clear direction', 'The matching bids need an engineer’s review.');
-  }
-  const refs = hp?.references || [];
-  if (refs.length !== 3 || !bidDate || !hp.window_start || refs.some(r =>
-    !r.key || !r.date || r.date < hp.window_start || r.date >= bidDate || r.unit !== l.unit
-    || !Number.isFinite(r.median_unit) || r.median_unit <= 0)
-    || new Set(refs.map(r => r.key)).size !== 3) {
-    return show('No clear direction', 'Three matching project bids within two years are needed.');
-  }
-  const ordered = [...refs].sort((a, b) => a.date.localeCompare(b.date));
-  if (new Set(ordered.map(r => r.date)).size !== 3) {
-    return show('No clear direction', 'The three matching projects need distinct bid dates to show a trend.');
-  }
-  // Compare the original bid medians at the same precision the user sees.
-  const prices = ordered.map(r => historyRate(r.median_unit));
-  const change = i => prices[i] === prices[i - 1] ? 0
-    : Math.sign(ordered[i].median_unit - ordered[i - 1].median_unit);
-  const first = change(1), last = change(2);
-  let direction = 'No clear direction';
-  if (first === last) direction = first > 0 ? 'May rise' : first < 0 ? 'May fall' : 'May stay level';
-  const history = ordered.map((r, i) => prices[i] + ' (' + r.date + ')').join(' → ');
-  return show(direction, 'Past bid medians per ' + l.unit + ' · ' + history);
-}
-
 function historyEvidence(l) {
   const hp = historyPrice(l);
   const title = 'Recent bid median';
@@ -3732,7 +3692,6 @@ function lineDetail(l) {
   const refsHost = el('div', { class: 'refs', 'data-refs': l.row_id },
     el('span', { class: 'dim', html: '<span class="spinner"></span> loading the references…' }));
   return el('div', { class: 'detailbox' }, [
-    priceOutlook(l, hp),
     historyEvidence(l),
     el('h5', { text: 'Historical bids behind model P50' }),
     refsHost,
@@ -4080,16 +4039,8 @@ function referencesView(r) {
         el('td', { text: x.item }),
         el('td', { class: 'num', text: isNum(x.quantity) ? qtyFmt(x.quantity) + ' ' + r.unit : '—' }),
         // the average bid: what an OPCC's unit-cost source usually quotes
-        el('td', { class: 'num' }, [
-          el('div', { text: historyRate(x.mean_unit) }),
-          x.escalation !== 1 && isNum(x.escalated_mean) ? el('div', { class: 'dim', text: r.to_year + ' dollars: '
-            + historyRate(x.escalated_mean) }) : null,
-        ]),
-        el('td', { class: 'num' }, [
-          el('div', { class: 'strong', text: historyRate(x.median_unit) }),
-          x.escalation !== 1 && isNum(x.escalated_unit) ? el('div', { class: 'dim', text: r.to_year + ' dollars: '
-            + historyRate(x.escalated_unit) }) : null,
-        ]),
+        el('td', { class: 'num', text: historyRate(x.mean_unit) }),
+        el('td', { class: 'num' }, el('div', { class: 'strong', text: historyRate(x.median_unit) })),
         el('td', { class: 'num', text: historyRate(x.low_unit) }),
         el('td', { class: 'num', text: historyRate(x.min_unit) + ' – ' + historyRate(x.max_unit) }),
         el('td', {}, el('button', { class: 'btn ghost sm', text: x.n_bids + ' bids',
@@ -4109,7 +4060,7 @@ function referencesView(r) {
   more.addEventListener('click', () => { state.all = !state.all; if (!state.all) state.sort = null; paint(); });
   box.appendChild(el('div', { class: 'muted-note', style: 'margin:6px 0 3px', text:
     'Each row summarizes matching quotes from one project bid before ' + r.bid_date
-    + '. Unit prices are dollars per ' + r.unit + ' at the time of bidding unless a different year is shown.'
+    + '. Unit prices are dollars per ' + r.unit + ' at the time of bidding.'
     + (all.length > (r.top || 3) ? ' The first ' + (r.top || 3) + ' projects are ranked by relevance.' : '') }));
   box.appendChild(tableHost);
   box.appendChild(more);
