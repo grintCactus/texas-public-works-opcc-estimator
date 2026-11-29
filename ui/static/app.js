@@ -1,11 +1,10 @@
 // An OPCC usually carries a contingency; 10% is the common default (user,
-// 2026-11-21). Applied to your line amounts except owner-set allowances.
+// 2026-11-21). Applied to the worksheet subtotal.
 const DEFAULT_CONTINGENCY = 10;
 // Contingency percentages are picked from a list, not typed (user,
-// 2026-11-21): a contingency line's share of the other lines, and the
-// worksheet's own contingency.
+// 2026-11-21) for a contingency line's share of the other lines.
 const LINE_CONTINGENCY_PCTS = [5, 10, 15, 20, 25];
-const WS_CONTINGENCY_PCTS = [0, 5, 10, 15, 20, 25];
+const MOBILIZATION_PCTS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 // A contingency allowance is a lump sum: LS, an allowance unit, no unit, or
 // one EA. A "contingency item" measured in SY, CY, TON... is a bid item that
 // bidders price. (Public bid history, 316 contingency lines: about 230 are
@@ -39,8 +38,9 @@ const S = {
   stale: false,
   // the OPCC worksheet: the estimator's own prices -- OUTPUT ONLY, never part
   // of an estimate request
-  ws: { lines: {}, contingency: DEFAULT_CONTINGENCY, refs: null, refsReq: null, filter: false,
-        open: {}, name: '', round: 'up', prepared_by: '', project_no: '', basis: 'p80' },
+  ws: { lines: {}, contingency: DEFAULT_CONTINGENCY, contTouched: false, refs: null, refsReq: null, filter: false,
+        open: {}, name: '', round: 'up', prepared_by: '', project_no: '', basis: 'p70',
+        refsLoading: false, refsError: '', refsPromise: null, refsPendingReq: null },
 };
 
 const $ = (s, r) => (r || document).querySelector(s);
@@ -137,7 +137,8 @@ function parseNum(s) {
   const t = String(s).replace(/[$,\s]/g, '');
   if (!t || !/^-?\d*\.?\d+$/.test(t)) return null;
   const f = parseFloat(t);
-  return isFinite(f) ? f : null;
+  // Match the server's generous arithmetic limit, including worksheet prices.
+  return isFinite(f) && Math.abs(f) <= 1e100 ? f : null;
 }
 
 /* ------------------------------------------------------------------- http */
@@ -199,7 +200,7 @@ function ackNotice(a) {
   const key = ackKey(a);
   const done = !!(S.acks && S.acks[key]);
   const items = (a.items || []).map(t => el('li', { text: t }));
-  if (a.more) items.push(el('li', { class: 'dim', text: 'and ' + a.more + ' more' }));
+  if (a.more) items.push(el('li', { class: 'dim', text: 'And ' + a.more + ' more' }));
   const box = el('div', { class: 'notice ack ' + (done ? 'acked' : a.level), 'data-ack': a.code || '' }, [
     el('label', { class: 'ackchk', title: 'Tick once you have read and checked this' },
       el('input', { type: 'checkbox', checked: done, 'aria-label': 'Checked: ' + (a.title || a.text || ''),
@@ -257,7 +258,7 @@ function restoreFocus(st) {
     cell.value = st.value;
     if (cell.tagName === 'TEXTAREA') growDesc(cell);
   }
-  cell.focus();
+  cell.focus({ preventScroll: true });
   if (st.sel && st.sel[0] !== null) {
     try { cell.setSelectionRange(st.sel[0], st.sel[1]); } catch (e) { /* ok */ }
   }
@@ -721,11 +722,13 @@ function newLine(l) {
     quantity: isNum(l.quantity) ? Number(l.quantity) : null,
     include: true,
     family: '',
+    pricing_mode: '',
     amount: null,
     amount_src: null,     // 'file' | 'user'
     file_amount: isNum(l.amount) ? Number(l.amount) : null,
     file_unit_price: isNum(l.unit_price) ? Number(l.unit_price) : null,
     quote: null,
+    assumed_total: null,
     cls: null,
     issues: l.issues || [],
     confidence: l.confidence || 'ok',
@@ -754,7 +757,7 @@ function confirmAssumed(l, field) {
 function missingQuantity(l) {
   // a contingency line is a share of the rest or a fixed sum: no quantity
   // needed (estimateRequest sends 1 LS when it has none)
-  if (isContingencyLine(l)) return false;
+  if (isContingencyLine(l) || isMobilizationLine(l)) return false;
   return !(l.quantity > 0) && !(l.amount > 0) && !(l.amount_pct > 0) && !(l.quote > 0)
     && !(l.cls && l.cls.coverage_class);
 }
@@ -776,6 +779,13 @@ async function uploadTakeoff(file) {
 }
 
 async function acceptParse(p) {
+  // Row numbers start over when the user reads a different takeoff.
+  if (!S.parse || JSON.stringify(S.parse.lines) !== JSON.stringify(p.lines)
+      || JSON.stringify(S.parse.project) !== JSON.stringify(p.project)) {
+    S.ws.lines = {};
+    S.ws.open = {};
+    S.ws.basis = 'p70';
+  }
   S.parse = p;
   // the takeoff template's project block (user, 2026-11-21): typed once, it
   // heads the worksheet and the exported OPCC
@@ -789,7 +799,6 @@ async function acceptParse(p) {
   clearResult();
   renderParseNotes();
   renderGrid();
-  renderOwnerSet();
   if (!S.lines.length) {
     toast('Couldn\u2019t read this \u2014 see the note above the grid.', 'err');
     document.getElementById('parse-notes').scrollIntoView({ block: 'nearest' });
@@ -876,10 +885,10 @@ function unreadNote(p) {
       + 'If one is a pay item, add it to the grid and fill in its unit and quantity.' }),
     el('ul', { class: 'unread-list' }, list.map(s => el('li', {}, [
       el('span', { class: 'rawtext', text: clipText(s.raw, 120) }),
-      el('span', { class: 'why', text: (s.row ? 'line ' + s.row + ' \u00b7 ' : '') + s.reason }),
+      el('span', { class: 'why', text: (s.row ? 'Line ' + s.row + ' \u00b7 ' : '') + s.reason }),
       addToGridButton(s.raw),
     ]))),
-    n > list.length ? el('div', { class: 'muted-note', text: 'and ' + (n - list.length) + ' more' }) : null,
+    n > list.length ? el('div', { class: 'muted-note', text: 'And ' + (n - list.length) + ' more' }) : null,
   ]);
 }
 
@@ -887,6 +896,7 @@ function unreadNote(p) {
 
 function linePayload(l) {
   return { row_id: l.row_id, description: l.description, unit: l.unit, family: l.family || '',
+    pricing_mode: l.pricing_mode || '',
     quantity: l.quantity, file_amount: l.file_amount, file_unit_price: l.file_unit_price,
     confidence: l.confidence, issues: l.issues, keep_parser: l.family_src === 'parser' };
 }
@@ -956,6 +966,7 @@ function applySuggestion(l, sg) {
   const unitMissing = !c.unit || c.unit_known === false;
   const fill = unitMissing && sg.unit ? sg.unit : '';
   l.family = sg.family;
+  l.pricing_mode = '';
   l.family_src = 'user';
   l.remembered = null;
   if (fill) l.unit = fill;
@@ -966,12 +977,25 @@ function applySuggestion(l, sg) {
     + ' — remembered for this wording.', 'ok');
 }
 
+// An explicit decision for this line, separate from an automatic generic match.
+function markNewItem(l) {
+  l.family = 'other';
+  l.family_src = 'user';
+  l.pricing_mode = 'engineer';
+  l.remembered = null;
+  markStale();
+  classifyOne(l);
+  toast('New item / Other selected. Enter the line total in Pricing inputs.', 'ok');
+}
+
 // An uploaded takeoff's amount / unit-price column is used for owner-set
 // allowance lines only (the server decides: cls.import_amount), and never
 // over an amount the user typed.
 function adoptImportAmount(l) {
   const c = l.cls;
-  if (ncTakeoffLine(l) && l.amount > 0 && !(l.quote > 0)) { l.quote = l.amount; l.amount = null; l.amount_pct = null; }
+  if (ncTakeoffLine(l) && l.amount_src === 'user' && l.amount > 0 && !(l.quote > 0)) {
+    l.quote = l.amount; l.amount = null; l.amount_pct = null;
+  }
   if (!c || l.amount_src === 'user') return;
   if (c.owner_set_like && c.import_amount > 0) {
     l.amount = c.import_amount;
@@ -994,6 +1018,37 @@ function adoptImportAmount(l) {
 function isContingencyLine(l) {
   if (!(l && l.cls && l.cls.owner_set_like && /contingenc/i.test(l.description || ''))) return false;
   return lumpLike(l.cls.unit || l.unit, l.quantity);
+}
+
+function isMobilizationLine(l) {
+  const c = l?.cls;
+  return !!c && l.pricing_mode !== 'engineer' && !c.coverage_class && !c.owner_set_like
+    && !(l.amount > 0 || l.amount_pct > 0)
+    && (c.family === 'mobilization' || c.lowconf_class === 'mobilization');
+}
+
+function mobilizationPercent(l) {
+  if (!isMobilizationLine(l)) return null;
+  const pct = Number(l.mobilization_pct);
+  return MOBILIZATION_PCTS.includes(pct) ? pct : 5;
+}
+
+function mobilizationControl(l) {
+  const current = mobilizationPercent(l);
+  const options = MOBILIZATION_PCTS.map(p => el('option', {
+    value: String(p), selected: p === current, text: p + '%',
+  }));
+  return el('div', { class: 'cpctcell' }, [
+    el('select', { class: 'cpct', 'data-col': 'mobilization_pct', 'data-fk': focusKey('o', l.row_id, 'mobilization_pct'),
+      'aria-label': 'Mobilization percentage for ' + rowName(l),
+      onchange: e => {
+        l.mobilization_pct = Number(e.target.value);
+        markStale();
+        afterInput(renderGrid);
+      },
+    }, options),
+    el('span', { class: 'dim', text: 'of other construction items before contingency' }),
+  ]);
 }
 
 function lumpLike(unit, quantity) {
@@ -1020,15 +1075,14 @@ function shareOrContingency(l) {
 
 // A contingency line's amount, from a list: a share of the other lines, or
 // the owner's fixed amount when the bid form prints one (then a $ box).
-// ns: 'g' the takeoff grid, 'o' the owner-set box.
-function contingencyControl(l, ns) {
+function contingencyControl(l) {
   const fixed = l.amount > 0 || !!l.cont_fixed;
   const cur = Number(l.amount_pct);
   const pcts = LINE_CONTINGENCY_PCTS.slice();
   if (cur > 0 && !pcts.includes(cur)) { pcts.push(cur); pcts.sort((a, b) => a - b); }
   const none = !fixed && !(cur > 0);
-  const done = () => { markStale(); afterInput(renderGrid); afterInput(renderOwnerSet); suggestBidders(); };
-  const sel = el('select', { class: 'cpct', 'data-fk': focusKey(ns, l.row_id, 'cpct'),
+  const done = () => { markStale(); afterInput(renderGrid); suggestBidders(); };
+  const sel = el('select', { class: 'cpct', 'data-fk': focusKey('o', l.row_id, 'cpct'),
     'aria-label': 'Contingency' + (l.item_no ? ', item ' + l.item_no : ''),
     title: 'Contingency: a share of the subtotal (every other line’s expected low bid), or the owner’s '
       + 'fixed amount from the bid form. Taken at face value, outside the competition discount.',
@@ -1040,14 +1094,15 @@ function contingencyControl(l, ns) {
       if (!l.cont_fixed) l.amount = null;
       l.amount_src = 'user';
       done();
-    } }, (none ? [el('option', { value: '', text: 'pick…', selected: true })] : [])
+    } }, (none ? [el('option', { value: '', text: 'Pick…', selected: true })] : [])
       .concat(pcts.map(p => el('option', { value: String(p), selected: !fixed && cur === p, text: p + '%' })))
-      .concat([el('option', { value: 'fixed', text: 'fixed $', selected: fixed })]));
+      .concat([el('option', { value: 'fixed', text: 'Fixed $', selected: fixed })]));
   if (!fixed) return el('div', { class: 'cpctcell' }, [sel,
     el('span', { class: 'dim', text: 'of the subtotal' })]);
   return el('div', { class: 'cpctcell' }, [sel, el('input', { type: 'text',
-    class: 'cellinput num' + (l.amount > 0 ? '' : ' hintfill'), placeholder: 'owner’s $',
-    value: l.amount > 0 ? qtyFmt(l.amount) : '', 'data-fk': focusKey(ns, l.row_id, 'amount'),
+    class: 'cellinput num' + (l.amount > 0 ? '' : ' hintfill'), placeholder: 'Owner’s $',
+    value: l.amount > 0 ? qtyFmt(l.amount) : '', 'data-fk': focusKey('o', l.row_id, 'amount'),
+    inputmode: 'decimal', 'aria-label': 'Fixed contingency amount for ' + rowName(l),
     title: 'The owner’s fixed contingency amount, from the bid form',
     onchange: e => {
       const v = parseNum(e.target.value);
@@ -1073,25 +1128,77 @@ function amountCellText(l) {
   return '';
 }
 
-async function classifyAll() {
-  if (!S.options || !S.lines.length) { renderGrid(); return; }
+function updateOwnerAmount(l, text) {
+  const parsed = parseAmountOrPct(text);
+  l.amount = parsed.amount || null;
+  l.amount_pct = parsed.pct || null;
+  l.amount_src = 'user';
+  markStale();
+  refreshEstimateButton();
+}
+
+function requiresTakeoffPrice(l) {
+  return !!(l.pricing_mode === 'engineer' || l.cls?.lowconf_class || l.cls?.coverage_class);
+}
+
+function needsAssumedTotal(l) {
+  return requiresTakeoffPrice(l) && !ncTakeoffLine(l) && !l.cls?.owner_set_like && !isMobilizationLine(l)
+    && !(l.amount > 0 || l.amount_pct > 0);
+}
+
+function missingTakeoffPrice(l) {
+  if (!requiresTakeoffPrice(l) || isMobilizationLine(l)) return false;
+  if (ncTakeoffLine(l)) return !(l.quote > 0);
+  if (needsAssumedTotal(l)) return !(l.assumed_total > 0);
+  return !(l.amount > 0 || l.amount_pct > 0);
+}
+
+async function classifyAll(lines = S.lines) {
+  if (!S.options || !lines.length) { renderGrid(); return; }
+  const versions = new Map();
+  for (const l of lines) {
+    classifyPending.delete(l);
+    l.classificationVersion = (l.classificationVersion || 0) + 1;
+    versions.set(l, l.classificationVersion);
+    l.classifying = true;
+    l.classificationFailed = false;
+  }
+  refreshEstimateButton();
+  let results = new Map();
+  let error;
   try {
-    const r = await postJSON('/api/classify', classifyBody(S.lines.map(linePayload)));
-    const by = {};
-    (r.lines || []).forEach(c => { by[c.row_id] = c; });
-    S.lines.forEach(l => { if (by[l.row_id]) { l.cls = by[l.row_id]; adoptRemembered(l); adoptImportAmount(l); } });
-    // the history search loads after the estimator; ask again for the
-    // suggestions once it is there
-    if (S.lines.some(l => l.cls && l.cls.intake && l.cls.intake.suggestions_pending)) {
-      clearTimeout(S.suggestTimer);
-      S.suggestTimer = setTimeout(() => classifyAll(), 2500);
-    }
-  } catch (e) {
-    toast('Classification failed: ' + e.message, 'err');
+    const r = await postJSON('/api/classify', classifyBody(lines.map(linePayload)));
+    results = new Map(r.lines.map(c => [c.row_id, c]));
+  } catch (e) { error = e; }
+
+  const active = new Set(S.lines);
+  let updated = false, failed = false, suggestionsPending = false;
+  for (const [l, version] of versions) {
+    // A later edit, market change or replacement takeoff owns this row now.
+    if (!active.has(l) || l.classificationVersion !== version) continue;
+    updated = true;
+    l.cls = results.get(l.row_id) || null;
+    l.classifying = false;
+    l.classificationFailed = !l.cls;
+    if (!l.cls) { failed = true; continue; }
+    adoptRemembered(l);
+    adoptImportAmount(l);
+    if (!needsAssumedTotal(l)) l.assumed_total = null;
+    if (!ncTakeoffLine(l)) l.quote = null;
+    if (!isMobilizationLine(l)) l.mobilization_pct = null;
+    if (l.cls.intake && l.cls.intake.suggestions_pending) suggestionsPending = true;
+  }
+  if (!updated) return;
+  if (failed) toast('Could not classify all items. Edit the affected item or read the takeoff again.'
+    + (error ? ' ' + error.message : ''), 'err');
+  if (suggestionsPending) {
+    clearTimeout(S.suggestTimer);
+    S.suggestTimer = setTimeout(() => {
+      const pending = S.lines.filter(l => !l.classifying && l.cls && l.cls.intake && l.cls.intake.suggestions_pending);
+      if (pending.length) classifyAll(pending);
+    }, 2500);
   }
   renderGrid();
-  renderQuotes();
-  renderOwnerSet();
   suggestBidders();
 }
 
@@ -1099,32 +1206,21 @@ async function classifyAll() {
 // takes all of them. (One shared debounce per call used to drop every edited
 // line but the last when the estimator moved quickly from row to row.)
 const classifyPending = new Set();
-const classifyFlush = debounce(async () => {
-  const ls = Array.from(classifyPending).filter(l => S.lines.includes(l));
+const classifyFlush = debounce(() => {
+  const ls = S.lines.filter(l => classifyPending.has(l));
   classifyPending.clear();
-  if (!S.options || !ls.length) return;
-  const sent = ls.map(linePayload);
-  try {
-    const r = await postJSON('/api/classify', classifyBody(sent));
-    const by = {};
-    (r.lines || []).forEach(c => { by[c.row_id] = c; });
-    ls.forEach((l, k) => {
-      const c = by[l.row_id];
-      const now = linePayload(l);
-      // an answer for text the line no longer holds is dropped: the newer
-      // text has its own request queued
-      if (!c || now.description !== sent[k].description || now.unit !== sent[k].unit
-          || now.family !== sent[k].family) return;
-      l.cls = c; adoptRemembered(l); adoptImportAmount(l);
-    });
-  } catch (e) { toast('Classification failed: ' + e.message, 'err'); }
-  renderGrid();
-  renderQuotes();
-  renderOwnerSet();
-  suggestBidders();
+  if (ls.length) classifyAll(ls);
 }, 350);
 
-function classifyOne(l) { classifyPending.add(l); classifyFlush(); }
+function classifyOne(l) {
+  // Invalidate in-flight results immediately, including during the debounce.
+  l.classificationVersion = (l.classificationVersion || 0) + 1;
+  l.classifying = true;
+  l.classificationFailed = false;
+  refreshEstimateButton();
+  classifyPending.add(l);
+  classifyFlush();
+}
 
 /* ---------------------------------------------------------------- the grid */
 
@@ -1136,16 +1232,16 @@ function renderGrid() {
   const focus = focusState();
   const has = S.lines.length > 0;
   $('#grid-head').hidden = !has;
-  $('#legend-claude').hidden = !S.lines.some(l => l.origin === 'claude');
   $('#grid-wrap').hidden = !has;
   $('#addrow-bar').hidden = !has;
   const body = $('#review-body');
   body.innerHTML = '';
   S.lines.forEach((l, i) => body.appendChild(gridRow(l, i)));
+  renderGridLegend(body);
   body.querySelectorAll('textarea.desc').forEach(growDesc);
   const n = S.lines.filter(l => l.include).length;
   const noq = S.lines.filter(l => l.include && missingQuantity(l)).length;
-  const unc = S.lines.filter(l => l.include && l.cls && l.cls.coverage_class && !(l.quote > 0)).length;
+  const unc = S.lines.filter(l => l.include && ncTakeoffLine(l) && !(l.quote > 0)).length;
   const chk = S.lines.filter(l => l.include && l.cls && l.cls.intake && l.cls.intake.low
     && !isContingencyLine(l)).length;
   const byc = S.lines.filter(l => l.origin === 'claude').length;
@@ -1154,49 +1250,72 @@ function renderGrid() {
     + (noq ? ' · ' + noq + ' with no quantity (left out of the estimate until filled in)' : '')
     + (unc ? ' · ' + unc + ' not covered' : '')
     + (byc ? ' · ' + byc + ' read by Claude' : '');
+  renderPricingInputs();
   restoreFocus(focus);
+  syncProjectContingency();
   refreshEstimateButton();
+}
+
+function renderGridLegend(body) {
+  const labels = [
+    ['lowc', 'Low confidence', 'Bid prices vary widely. Review this item in Pricing inputs.'],
+    ['manual', 'Engineer input', 'No matching item type was chosen. Enter an assumed line total in Pricing inputs.'],
+    ['check', 'Check', 'Review the stated issue in this line before estimating.'],
+    ['unc', 'Not covered', 'Too little comparable bid history. Enter a quote or your assumed line total in Pricing inputs.'],
+    ['missing', 'Allowance amount missing', "Enter the owner's stated allowance in Pricing inputs."],
+    ['no', 'Unit issue', 'Check the unit against the original schedule.'],
+    ['uncl', 'Unclassified', 'Use Change to choose an item type.'],
+    ['allow', 'Owner-set', "The owner's amount, used at face value."],
+    ['remembered', 'Remembered', 'Your earlier classification for this wording.'],
+    ['info', 'Your input', 'An item type or line amount you supplied.'],
+    ['unith', 'Unit: few bids', 'Few bids use this unit; review the unit suggestion on the line.'],
+    ['claude', 'Read by Claude', 'Read from a PDF by Claude; check it against the document.'],
+  ].filter(([kind]) => body.querySelector('.badge.' + kind));
+  $('#grid-legend-heading').hidden = !labels.length;
+  $('#grid-legend').replaceChildren(...labels.map(([kind, label, meaning]) => el('li', {}, [
+    el('span', { class: 'badge ' + kind, text: label }),
+    el('span', { class: 'legend-meaning', text: meaning }),
+  ])));
 }
 
 function claudeBadge(l) {
   return el('span', { class: 'badge claude',
     title: 'Transcribed by Claude from the PDF' + (l.page ? ' (page ' + l.page + ')' : '')
       + '. Check it against the document.' + ((l.issues || []).length ? '\n' + l.issues.join('\n') : ''),
-    text: 'read by Claude' + (l.page ? ' · p.' + l.page : '') });
+    text: 'Read by Claude' + (l.page ? ' · p.' + l.page : '') });
 }
 
 function clsCell(l) {
   const c = l.cls;
-  if (!c) return el('span', { class: 'dim', text: l.description ? 'classifying…' : '—' });
+  if (!c) return el('span', { class: 'dim', text: l.description ? 'Classifying…' : '—' });
   // a contingency has no item type: no type, unit, size, checks or
   // suggestions, only what it is (user, 2026-11-21)
   if (isContingencyLine(l)) return el('div', { class: 'clscell' }, [
     el('div', {}, el('span', { class: 'fam', text: 'Contingency',
-      title: 'A contingency has no item type and is not priced from history. Its amount is a '
-        + 'share of the subtotal, or the owner’s fixed amount, chosen in the next column.' })),
+      title: 'Set the contingency percentage or enter the owner’s fixed amount in Pricing inputs.' })),
     l.origin === 'claude' ? el('div', { class: 'badges' }, claudeBadge(l)) : null,
   ]);
   const badges = [];
   // not covered: a reminder until you give a vendor quote, then just what it is
-  if (c.coverage_class) badges.push(hintPop(l.quote > 0
-    ? el('span', { class: 'badge info', text: 'not covered: ' + c.coverage_label + ' \u00b7 your quote ' + money(l.quote) })
-    : el('span', { class: 'badge unc', text: 'not covered: ' + c.coverage_label }),
+  if (c.coverage_class) badges.push(hintPop(
+    el('span', { class: 'badge ' + (l.quote > 0 ? 'info' : 'unc'), text: 'Not covered: ' + c.coverage_label }),
     () => ncHintBox(c.nc_hint, c.coverage_label)));
   if (c.lowconf_class) badges.push(el('span', { class: 'badge lowc',
-    title: 'Low confidence: lump sums like this vary widely between bidders; see the '
-      + 'low-confidence panel in the results.', text: c.lowconf_label }));
+    title: isMobilizationLine(l) ? 'Review the mobilization percentage in Pricing inputs.'
+      : 'Enter your assumed line total in Pricing inputs.',
+    text: 'Low confidence: ' + c.lowconf_label }));
   if (c.owner_set_like && !(l.amount > 0) && !(l.amount_pct > 0)) badges.push(el('span', { class: 'badge missing',
-    title: 'Owner-set money (allowance / contingency / force account): enter the amount from '
-      + 'the bid form under Project details \u2192 Owner-set amounts (or in "Owner-set $"). '
-      + 'Until then it is priced from history, which is not meaningful for an allowance.',
-    text: 'allowance amount missing' }));
+    title: 'Enter the amount from the bid form in Pricing inputs.',
+    text: 'Allowance amount missing' }));
   if (l.amount > 0) badges.push(el('span', { class: 'badge allow',
     title: 'Owner-set money, taken at face value and kept out of the competition discount'
       + (l.amount_src === 'file' ? ' (amount read from the uploaded file)' : ''),
-    text: 'owner-set ' + money(l.amount) + (l.amount_src === 'file' ? ' (file)' : '') }));
-  if (c.family === 'other' || c.family === 'needs_review' || !c.family) badges.push(
+    text: 'Owner-set' + (l.amount_src === 'file' ? ' (file)' : '') }));
+  if (l.pricing_mode === 'engineer') badges.push(el('span', { class: 'badge manual',
+    text: 'Engineer input', title: 'Enter your assumed line total in Pricing inputs.' }));
+  else if (c.family === 'other' || c.family === 'needs_review' || !c.family) badges.push(
     el('span', { class: 'badge uncl', title: 'No item type matched: priced from item '
-      + 'words only, if at all. Use Change to pick an item type.', text: 'unclassified' }));
+      + 'words only, if at all. Use Change to pick an item type.', text: 'Unclassified' }));
   const ia0 = c.intake || {};
   const unitChecked = (ia0.reasons || []).some(x => x.code === 'no_unit' || x.code === 'unknown_unit');
   if (!unitChecked) (c.issues || []).filter(x => /unit/.test(x)).forEach(x =>
@@ -1207,18 +1326,23 @@ function clsCell(l) {
       + (l.remembered.family_label || l.remembered.family)
       + (l.remembered.unit ? ', unit ' + l.remembered.unit : '') + '. To forget it: Change \u2192 '
       + '\u201cNot sure \u2014 keep our reading\u201d.',
-    text: 'remembered' }));
+    text: 'Remembered' }));
   const uh = unitHintText(l);
-  if (uh) badges.push(el('span', { class: 'badge unith', text: 'unit: few bids' }));
-  const ia = c.intake || {};
+  if (uh) badges.push(el('span', { class: 'badge unith', text: 'Unit: few bids' }));
+  const ia = Object.assign({}, c.intake || {});
+  if (l.pricing_mode === 'engineer') {
+    ia.reasons = (ia.reasons || []).filter(x => !['unclassified', 'weak_match'].includes(x.code));
+    ia.low = !!ia.low && ia.reasons.length > 0;
+  }
   if (ia.low) badges.push(el('span', { class: 'badge check',
     title: 'Low confidence \u2014 check this line: ' + (ia.reasons || []).map(x => x.text).join('; ')
       + (ia.best_match !== null && ia.best_match !== undefined
         ? '\nBest match in the public price history: ' + Math.round(100 * ia.best_match) + '%' : ''),
-    text: 'check: ' + (ia.reasons || []).map(x => x.code === 'weak_match' ? 'weak match'
+    text: 'Check: ' + (ia.reasons || []).map(x => x.code === 'weak_match' ? 'weak match'
       : x.code === 'no_quantity' ? 'no quantity' : x.code === 'no_unit' ? 'no unit'
       : x.code === 'unknown_unit' ? 'unit?' : x.code === 'unclassified' ? 'no item type'
       : x.code === 'odd_quantity' ? 'quantity?' : x.code === 'assumed' ? 'unit assumed (LS)'
+      : x.code === 'cable_unit' ? 'confirm EA or LF for cabling'
       : x.code === 'unclear_description' ? 'unclear description'
       : x.code === 'reader_unsure' ? 'reader unsure' : x.code).join(', ') }));
   const sugg = (ia.low && (ia.suggestions || []).length) ? el('div', { class: 'suggest' }, [
@@ -1232,7 +1356,11 @@ function clsCell(l) {
       el('span', { class: 't', text: sg.label }),
       el('span', { class: 's', text: ' \u00b7 ' + sg.family_label + (sg.unit ? ' \u00b7 ' + sg.unit : '') }),
     ])))) : (ia.low && ia.suggestions_pending ? el('div', { class: 'suggest dim',
-      text: 'suggestions: the history search is still loading…' }) : null);
+      text: 'Suggestions: the history search is still loading…' }) : null);
+  const newItem = ia.low && l.pricing_mode !== 'engineer' ? el('div', { class: 'suggest' }, [
+    el('button', { class: 'chip one', type: 'button', 'data-action': 'new-item',
+      text: 'New item / Other — Engineer input', onclick: () => markNewItem(l) }),
+  ]) : null;
   return el('div', { class: 'clscell' }, [
     el('div', {}, [
       el('span', { class: 'fam' + (c.family_overridden ? ' over' : ''),
@@ -1240,14 +1368,15 @@ function clsCell(l) {
           ? ' (your choice; we read ' + (c.family_parser_label || c.family_parser) + ')' : '')
           + '\nUnit: ' + (c.unit || 'none') + (c.size_bucket ? '\nSize: ' + c.size_bucket
           + ' (' + c.size_in + ')' : '') + '\nRead as: ' + c.desc_norm,
-        text: c.family_label }),
-      c.family_overridden ? el('span', { class: 'badge info', text: 'your pick' }) : null,
+        text: l.pricing_mode === 'engineer' ? 'New item / Other' : c.family_label }),
+      c.family_overridden ? el('span', { class: 'badge info', text: 'Your pick' }) : null,
       c.size_bucket ? el('span', { class: 'size', text: c.size_bucket }) : null,
       el('span', { class: 'unitn', text: c.unit || 'no unit' }),
     ]),
     badges.length ? el('div', { class: 'badges' }, badges) : null,
     uh ? el('div', { class: 'unithint', text: uh }) : null,
-    sugg,
+    l.pricing_mode === 'engineer' ? null : sugg,
+    newItem,
   ]);
 }
 
@@ -1290,21 +1419,39 @@ function printedCapAmount(l) {
   return cap.basis === 'rest' ? c * rest : c / (1 - c) * rest;
 }
 
+// A null summary leaves the optional owner-set entry available on ordinary lines.
+function pricingGridSummary(l) {
+  const kind = pricingInputKind(l);
+  if (!kind) return null;
+  if (kind === 'mobilization') return mobilizationPercent(l) + '%';
+  let total;
+  if (kind === 'quote') total = l.quote;
+  else if (kind === 'assumption') total = l.assumed_total;
+  else if (l.amount > 0) total = l.amount;
+  else if (l.amount_pct > 0) return l.amount_pct + '%';
+  if (total > 0) return '$' + qtyFmt(total);
+  if (!l.include) return 'Excluded';
+  return missingTakeoffPrice(l) ? 'Amount required' : 'Enter below';
+}
+
 function gridRow(l, i) {
   const cont = isContingencyLine(l);
+  const mob = isMobilizationLine(l);
+  const share = cont || mob;
   const low = l.cls && l.cls.intake && l.cls.intake.low && !cont;
   const tr = el('tr', { class: (l.include ? '' : 'excluded') + (low ? ' checkrow' : ''),
     'data-row': l.row_id });
   tr.appendChild(el('td', { class: 'tight' }, el('input', {
     type: 'checkbox', checked: l.include, title: 'Include this line in the estimate',
     'data-fk': focusKey('g', l.row_id, 'include'),
-    onchange: e => { l.include = e.target.checked; afterInput(renderGrid); afterInput(renderQuotes);
-      afterInput(renderOwnerSet); markStale(); suggestBidders(); },
+    onchange: e => { l.include = e.target.checked; refreshEstimateButton(); afterInput(renderGrid);
+      markStale(); suggestBidders(); },
   })));
   tr.appendChild(el('td', { class: 'tight' }, el('input', {
     class: 'cellinput', type: 'text', value: l.item_no, 'data-col': 'item_no', 'data-i': i,
     'data-fk': focusKey('g', l.row_id, 'item_no'),
     oninput: e => { l.item_no = e.target.value; markStale(); },
+    onchange: () => afterInput(renderGrid),
   })));
   // a long description wraps onto as many lines as it needs (user,
   // 2026-11-21: "you must wrap"); Enter moves on, it never adds a line break
@@ -1319,11 +1466,10 @@ function gridRow(l, i) {
     },
   })));
   const assumedU = (l.assumed || []).includes('unit'), assumedQ = (l.assumed || []).includes('quantity');
-  // a contingency line needs no unit or quantity: no "needs input" flags
-  const needU = !l.unit && !cont, needQ = !(l.quantity > 0) && !cont;
+  const needU = !l.unit && !share, needQ = !(l.quantity > 0) && !share;
   tr.appendChild(el('td', { class: 'tight' }, el('input', {
     class: 'cellinput' + (needU ? ' flag' : (l.unit && assumedU ? ' assumed' : '')), type: 'text', value: l.unit,
-    'data-col': 'unit', 'data-i': i, placeholder: cont ? '' : 'needs input', 'data-fk': focusKey('g', l.row_id, 'unit'),
+    'data-col': 'unit', 'data-i': i, placeholder: share ? '' : 'needs input', 'data-fk': focusKey('g', l.row_id, 'unit'),
     title: l.unit && assumedU ? 'Assumed (a lump-sum wording with no unit) \u2014 check it' : needU ? 'Needs a unit' : '',
     'aria-invalid': needU ? 'true' : null,
     oninput: e => { l.unit = e.target.value; confirmAssumed(l, 'unit'); e.target.classList.remove('assumed');
@@ -1331,7 +1477,7 @@ function gridRow(l, i) {
   })));
   tr.appendChild(el('td', { class: 'tight' }, el('input', {
     class: 'cellinput num' + (needQ ? ' flag' : (l.quantity > 0 && assumedQ ? ' assumed' : '')), type: 'text',
-    value: qtyFmt(l.quantity), 'data-col': 'quantity', 'data-i': i, placeholder: cont ? '' : 'needs input',
+    value: qtyFmt(l.quantity), 'data-col': 'quantity', 'data-i': i, placeholder: share ? '' : 'needs input',
     'data-fk': focusKey('g', l.row_id, 'quantity'),
     title: l.quantity > 0 && assumedQ ? 'Assumed 1 (a lump sum) \u2014 check it' : needQ
       ? 'Needs a quantity: the line is left out of the estimate until it has one' : '',
@@ -1340,7 +1486,7 @@ function gridRow(l, i) {
       l.quantity = parseNum(e.target.value);
       confirmAssumed(l, 'quantity');
       e.target.value = qtyFmt(l.quantity);
-      e.target.classList.toggle('flag', !(l.quantity > 0) && !isContingencyLine(l));
+      e.target.classList.toggle('flag', !(l.quantity > 0) && !share);
       // the quantity is part of the line's checks (no quantity, a lump sum
       // with a quantity other than 1): classify it again; the grid is rebuilt
       // after the click that ended the edit, not during it
@@ -1348,22 +1494,21 @@ function gridRow(l, i) {
     },
   })));
   tr.appendChild(el('td', {}, clsCell(l)));
-  const allow = l.cls && l.cls.owner_set_like;
-  tr.appendChild(el('td', { class: 'tight' }, cont ? contingencyControl(l, 'g') : ncTakeoffLine(l) ? ncQuoteInput(l, i) : el('input', {
-    class: 'cellinput num' + (allow && !(l.amount > 0) && !(l.amount_pct > 0) ? ' hintfill' : ''), type: 'text',
+  const summary = pricingGridSummary(l);
+  tr.appendChild(el('td', { class: 'tight' }, summary !== null ? el('span', {
+    text: summary, title: l.include ? 'Edit this item in Pricing inputs below.' : 'Excluded from the estimate.',
+  }) : el('input', {
+    class: 'cellinput num', type: 'text',
     value: amountCellText(l), 'data-col': 'amount', 'data-i': i,
     'data-fk': focusKey('g', l.row_id, 'amount'),
-    placeholder: allow ? 'owner’s $ or %' : '',
     title: 'Owner-set money only: the owner’s amount, taken at face value and kept out '
       + 'of the competition discount, or a share of the subtotal such as "10%". Leave '
       + 'blank for a line bidders price.',
+    oninput: e => updateOwnerAmount(l, e.target.value),
     onchange: e => {
-      const r = parseAmountOrPct(e.target.value);
-      l.amount = r.amount || null;
-      l.amount_pct = r.pct || null;
-      l.amount_src = 'user';
+      updateOwnerAmount(l, e.target.value);
       e.target.value = amountCellText(l);
-      markStale(); afterInput(renderGrid); afterInput(renderOwnerSet); suggestBidders();
+      markStale(); afterInput(renderGrid); suggestBidders();
       afterInput(() => renderTopAlerts(S.result));
     },
   })));
@@ -1372,10 +1517,18 @@ function gridRow(l, i) {
     cont ? null : el('button', { class: 'btn ghost sm', text: 'Change',
       title: 'Correct the item type, or look at earlier public line items like this one',
       onclick: () => openPicker(l) }),
-    el('button', { class: 'btn ghost sm danger', text: '✕', title: 'Delete row',
-      onclick: () => { S.lines = S.lines.filter(x => x !== l); renderGrid(); renderQuotes();
-        renderOwnerSet(); markStale(); suggestBidders(); } }),
+    el('button', { class: 'btn ghost sm danger', text: '✕', title: 'Delete row', 'aria-label': 'Delete row',
+      onclick: () => { S.lines = S.lines.filter(x => x !== l); renderGrid();
+        markStale(); suggestBidders(); } }),
   ])));
+  const amountLabel = cont ? 'Contingency' : mob ? 'Mobilization percentage' : ncTakeoffLine(l) ? 'Quote or assumed line total ($)'
+    : needsAssumedTotal(l) ? 'Assumed line total ($)' : 'Owner-set amount';
+  ['Include', 'Item', 'Description', 'Unit', 'Quantity', 'Classification', amountLabel].forEach((label, index) => {
+    const cell = tr.cells[index];
+    cell.dataset.label = label;
+    const field = cell.querySelector(':scope > input, :scope > textarea');
+    if (field) field.setAttribute('aria-label', label);
+  });
   return tr;
 }
 
@@ -1574,7 +1727,6 @@ function followOrder() {
   if (S.resultReq && Array.isArray(S.resultReq.items)) S.resultReq.items.sort(ord);
   if (S.result.not_covered && Array.isArray(S.result.not_covered.lines)) S.result.not_covered.lines.sort(ord);
   renderWorksheet(S.result);
-  renderNotCovered(S.result);
 }
 
 function rowName(l) { return ((l.item_no ? l.item_no + ' ' : '') + (l.description || 'new row')).trim(); }
@@ -1606,8 +1758,6 @@ function renumberItems() {
     renderResult();
   }
   renderGrid();
-  renderQuotes();
-  renderOwnerSet();
   toast('Items renumbered ' + start + '–' + (start + S.lines.length - 1) + ' in the order shown.', 'ok');
 }
 
@@ -1676,17 +1826,21 @@ function openPicker(l) {
   const cur = l.cls ? l.cls.family : '';
   const famSel = el('select', {}, [el('option', { value: '', text:
     'Not sure \u2014 keep our reading' + (l.cls ? ' (' + (l.cls.family_parser_label
-      || l.cls.family_parser) + ')' : '') })]
-    .concat(fams.map(f => el('option', { value: f.id, text: f.label,
-      selected: !!l.family && f.id === l.family }))));   // never '' (el() would set it)
+      || l.cls.family_parser) + ')' : '') }),
+    el('option', { value: '__new_item__', text: 'New item / Other — Engineer input',
+      selected: l.pricing_mode === 'engineer' })]
+    .concat(fams.filter(f => !['other', 'needs_review'].includes(f.id)).map(f => el('option', { value: f.id, text: f.label,
+      selected: l.pricing_mode !== 'engineer' && !!l.family && f.id === l.family }))));
   const list = el('div', {});
   const qinput = el('input', { type: 'text', value: l.description || '',
-    placeholder: 'search earlier public line items…' });
+    placeholder: 'Search earlier public line items…' });
 
   function apply(family, unit) {
+    if (family === '__new_item__') { close(); markNewItem(l); return; }
     const c0 = l.cls || {};
     const unitMissing = !c0.unit || c0.unit_known === false;
     l.family = family || '';
+    l.pricing_mode = '';
     l.remembered = null;
     if (family) {
       l.family_src = 'user';
@@ -1709,7 +1863,7 @@ function openPicker(l) {
     list.innerHTML = '';
     if (!cands.length) {
       list.appendChild(el('div', { class: 'muted-note', text: 'Nothing matched. Try the '
-        + 'material and size ("18 inch rock riprap") rather than a project-specific label.' }));
+        + 'material and size, or choose New item / Other and enter the line total in Pricing inputs.' }));
       return;
     }
     cands.forEach(c => list.appendChild(el('div', { class: 'pick' + (c.item_family === cur ? ' sel' : '') }, [
@@ -1719,7 +1873,7 @@ function openPicker(l) {
           c.median_price ? 'median ' + rate(c.median_price) + '/' + c.unit : ''].filter(Boolean).join(' · ') }),
       ]),
       el('span', { class: 'badge ' + (c.n_projects >= 5 ? 'ok' : c.n_projects >= 3 ? 'thin' : 'no'),
-        text: c.n_projects >= 5 ? 'plenty of bids' : c.n_projects >= 3 ? 'few bids' : 'too few bids' }),
+        text: c.n_projects >= 5 ? 'Plenty of bids' : c.n_projects >= 3 ? 'Few bids' : 'Too few bids' }),
       el('button', { class: 'btn sm', text: 'Use this item type',
         title: 'Set this line’s item type to ' + c.family_label,
         onclick: () => apply(c.item_family, '') }),
@@ -1755,8 +1909,8 @@ function openPicker(l) {
       el('div', { class: 'mbody' }, [
         el('p', { class: 'modal-intro', text: 'Each line is matched to an item type (for example '
           + 'Excavation, Seeding and sod, Stone riprap). The price is compared with earlier bids for '
-          + 'the same item type and unit. Change it only if the match is wrong; your choice is '
-          + 'remembered for this wording in this browser.' }),
+          + 'the same item type and unit. Change it only if the match is wrong. Normal item-type '
+          + 'choices are remembered for this wording in this browser.' }),
         el('dl', { class: 'kv', style: 'margin-bottom:11px' }, [
           el('dt', { text: 'Our reading' }), el('dd', { text: c.family_parser_label || c.family_parser || '—' }),
           el('dt', { text: 'Unit' }), el('dd', { text: c.unit || '—' }),
@@ -1766,7 +1920,7 @@ function openPicker(l) {
         ]),
         el('label', { class: 'field' }, [
           el('span', { class: 'lab', text: 'Item type' }),
-          el('div', { class: 'inline' }, [famSel,
+          el('div', { class: 'inline classification-type' }, [famSel,
             el('button', { class: 'btn sm primary', text: 'Apply',
               onclick: () => apply(famSel.value, '') })]),
           el('span', { class: 'sub', text: 'The item type decides which earlier bids this line is '
@@ -1805,10 +1959,15 @@ function initProject() {
   $('#in-owner').addEventListener('change', () => { onOwnerInput(); markStale(); });
   $('#in-worktype').addEventListener('input', onWorkTypeInput);
   $('#in-worktype').addEventListener('change', () => { onWorkTypeInput(); markStale(); suggestBidders(); });
-  $('#in-biddate').addEventListener('change', () => { markStale(); suggestBidders(); });
+  $('#in-biddate').addEventListener('change', () => { markStale(); classifyAll(); });
+  $('#in-contingency').addEventListener('change', e => {
+    S.ws.contingency = Number(e.target.value);
+    S.ws.contTouched = true;
+    if (S.result) afterInput(renderWsTotalsNow);
+  });
   $('#in-bidders').addEventListener('input', () => {
-    const v = parseInt($('#in-bidders').value, 10);
-    S.bidders.mode = v > 0 ? 'user' : 'auto';
+    const input = $('#in-bidders');
+    S.bidders.mode = input.value.trim() || input.validity.badInput ? 'user' : 'auto';
     renderBiddersHint();
     renderDiscountPreview();
     markStale();
@@ -1820,11 +1979,26 @@ function initProject() {
     renderBiddersHint();
     renderDiscountPreview();
     markStale();
+    refreshEstimateButton();
   });
   $('#btn-estimate').addEventListener('click', () => withBusy($('#btn-estimate'), runEstimate));
   $('#btn-reestimate').addEventListener('click', () => withBusy($('#btn-reestimate'), runEstimate));
 }
 
+function syncProjectContingency() {
+  const scheduled = S.lines.some(l => l.include && isContingencyLine(l));
+  const input = $('#in-contingency');
+  const pct = S.ws.contTouched ? S.ws.contingency : (scheduled ? 0 : DEFAULT_CONTINGENCY);
+  if (!S.result) S.ws.contingency = pct;
+  if (!Array.from(input.options).some(option => Number(option.value) === pct)) {
+    input.add(new Option(pct + '%', String(pct)));
+  }
+  input.value = String(pct);
+  $('#contingency-label').textContent = scheduled ? 'Additional construction contingency' : 'Construction contingency';
+  $('#contingency-note').textContent = scheduled
+    ? 'The takeoff already includes a contingency. This percentage adds to it.'
+    : 'Added to the worksheet subtotal.';
+}
 
 /* ---------------------------------------- owner / work type: type-ahead */
 
@@ -1898,8 +2072,7 @@ function onOwnerInput() {
   const inp = $('#in-owner');
   if (inp.value === OWNER_OTHER) { inp.value = ''; inp.placeholder = 'type the owner’s name'; inp.focus(); }
   renderChoiceNote(inp, $('#owner-note'), ownerList(), OWNER_OTHER,
-    'Earlier jobs of the same owner weigh more when similar projects are picked. Not listed? '
-    + 'Pick "' + OWNER_OTHER + '" or just type it.',
+    'Choose from the list or type an owner.',
     'Not in the price history — no owner-specific weighting.');
 }
 
@@ -1907,10 +2080,8 @@ function onWorkTypeInput() {
   const inp = $('#in-worktype');
   if (inp.value === WT_OTHER) { inp.value = ''; inp.placeholder = 'type the work type'; inp.focus(); }
   renderChoiceNote(inp, $('#worktype-note'), workTypeList(), WT_OTHER,
-    'Jobs of the same work type weigh more when similar projects are picked, and set the usual number of bidders. '
-    + 'Not listed? Pick "' + WT_OTHER + '" or just type it.',
-    'Not a work type in the price history — the generic work type is used (no '
-    + 'same-work-type weighting; the bidder count uses market and size only).');
+    'Choose from the list or type a work type.',
+    'Not in the price history — bidder count uses market and size.');
 }
 
 function fillMarketLists() {
@@ -1929,9 +2100,12 @@ function fillMarketLists() {
 }
 
 function biddersValue() {
-  const v = parseInt($('#in-bidders').value, 10);
-  return v > 0 ? v : null;
+  const v = Number($('#in-bidders').value);
+  return Number.isInteger(v) && v >= 1 && v <= 60 ? v : null;
 }
+
+const BIDDERS_HINT = 'Enter a whole number of bidders from 1 to 60, or clear the field to use the suggestion.';
+function invalidBidders() { return S.bidders.mode === 'user' && biddersValue() === null; }
 
 function renderDiscountPreview() {
   const box = $('#discount-preview');
@@ -1988,6 +2162,11 @@ function renderBiddersHint() {
   const h = $('#bidders-hint');
   const s = S.bidders.suggestion;
   $('#btn-bidders-reset').hidden = !(S.bidders.mode === 'user' && s);
+  $('#in-bidders').setAttribute('aria-invalid', String(invalidBidders()));
+  if (invalidBidders()) {
+    h.textContent = BIDDERS_HINT;
+    return;
+  }
   if (!s) {
     h.textContent = 'Prefilled from earlier jobs once the takeoff is read. Edit it if you know better.';
     return;
@@ -2005,102 +2184,68 @@ function renderBiddersHint() {
     + 'market, all markets (10 lettings each), else 4. ' + (s.note || '') }));
 }
 
-function renderQuotes() {
-  const box = $('#quotes-box');
-  const focus = focusState();
-  renderQuotesInto(box);
-  restoreFocus(focus);
+function pricingInputKind(l) {
+  if (isMobilizationLine(l)) return 'mobilization';
+  if (isContingencyLine(l)) return 'contingency';
+  if (ncTakeoffLine(l)) return 'quote';
+  if (needsAssumedTotal(l)) return 'assumption';
+  if (l.cls?.owner_set_like || l.amount > 0 || l.amount_pct > 0) return 'owner';
+  return null;
 }
 
-function renderQuotesInto(box) {
-  box.innerHTML = '';
-  const unc = S.lines.filter(l => l.include && l.cls && l.cls.coverage_class);
-  if (!S.lines.length) {
-    box.appendChild(el('div', { class: 'muted-note', text: 'Read a takeoff first.' }));
-    return;
-  }
-  if (!unc.length) {
-    box.appendChild(el('div', { class: 'muted-note', text: 'No not-covered lines in this '
-      + 'takeoff. Pumps, generators and electrical gear, prefab or pedestrian bridges, tanks, '
-      + 'specialty buildings, synthetic turf / play equipment and meter vaults would be '
-      + 'listed here for a vendor quote.' }));
-    return;
-  }
-  box.appendChild(el('div', { class: 'muted-note', style: 'margin-bottom:6px', text:
-    'These lines have almost no comparable bid history. They are not priced and not in '
-    + 'P50 / P80. Enter a vendor quote for each to get a complete total.' }));
-  unc.forEach(l => box.appendChild(el('div', { class: 'qrow' }, [
-    el('div', { class: 'qdesc' }, [
-      el('div', { text: (l.item_no ? l.item_no + '  ' : '') + l.description }),
-      el('div', { class: 'dim', text: l.cls.coverage_label + ' · ' + qtyFmt(l.quantity)
-        + ' ' + (l.cls.unit || '') }),
-    ]),
-    el('input', { type: 'text', class: 'num', placeholder: 'quote $',
-      value: l.quote > 0 ? qtyFmt(l.quote) : '', 'data-fk': focusKey('q', l.row_id),
-      onchange: e => {
-        // the same number as the line's amount cell and your worksheet price
-        setNcQuote(l.row_id, parseNum(e.target.value));
-        e.target.value = l.quote > 0 ? qtyFmt(l.quote) : '';
-      } }),
-  ])));
-}
-
-function renderOwnerSet() {
-  const box = $('#ownerset-box');
-  if (!box) return;
-  const focus = focusState();
-  renderOwnerSetInto(box);
-  restoreFocus(focus);
-}
-
-function renderOwnerSetInto(box) {
-  box.innerHTML = '';
-  const al = S.lines.filter(l => l.include && l.cls && l.cls.owner_set_like);
-  if (!S.lines.length) {
-    box.appendChild(el('div', { class: 'muted-note', text: 'Read a takeoff first.' }));
-    return;
-  }
-  if (!al.length) {
-    box.appendChild(el('div', { class: 'muted-note', text: 'No allowance, contingency or '
-      + 'force-account line found. Any other owner-set line can take its amount in the '
-      + 'grid\u2019s "Owner-set $" column.' }));
-    return;
-  }
-  box.appendChild(el('div', { class: 'muted-note', style: 'margin-bottom:6px', text:
-    'The owner writes these amounts into the bid form and every bidder copies them. Enter '
-    + 'each from the bid form: it goes in at face value, outside the competition discount. '
-    + 'A historical price is not meaningful for an allowance. A contingency is picked from '
-    + 'the list: a share of the subtotal (10% unless you change it), or the owner\u2019s '
-    + 'fixed amount when the bid form prints one.' }));
-  al.forEach(l => {
-    const cont = isContingencyLine(l);
-    const given = l.amount > 0 || l.amount_pct > 0;
-    const note = l.amount > 0 ? (l.amount_src === 'file' ? ' \u00b7 from the uploaded file' : '')
-      : l.amount_pct > 0 ? ' \u00b7 ' + l.amount_pct + '% of the subtotal'
-        + ' (worked out when you estimate)'
-      : ' \u00b7 amount missing';
-    box.appendChild(el('div', { class: 'qrow owner' + (given ? '' : ' missing') }, [
-      el('div', { class: 'qdesc' }, [
-        el('div', { text: (l.item_no ? l.item_no + '  ' : '') + l.description }),
-        // a contingency: what it is, without a unit or quantity (the list
-        // next to it says the share)
-        el('div', { class: 'dim', text: cont ? 'Contingency' + (l.amount > 0 ? note
-          : l.amount_pct > 0 ? ' · worked out when you estimate' : note)
-          : qtyFmt(l.quantity) + ' ' + (l.cls.unit || '') + note }),
+// Use the takeoff order so the engineer can finish the inputs in one pass.
+function renderPricingInputs() {
+  const rows = [];
+  for (const l of S.lines) {
+    if (!l.include) continue;
+    const kind = pricingInputKind(l);
+    if (!kind) continue;
+    const unit = l.cls?.bid_form_unit || l.unit || l.cls?.unit || '';
+    const quantity = l.quantity > 0 ? [qtyFmt(l.quantity), unit].filter(Boolean).join(' ') : '';
+    let detail, control;
+    if (kind === 'mobilization') {
+      detail = 'Mobilization percentage';
+      control = mobilizationControl(l);
+    } else if (kind === 'contingency') {
+      detail = 'Owner-set contingency';
+      control = contingencyControl(l);
+    } else if (kind === 'owner') {
+      detail = 'Owner-set amount or percentage' + (l.amount_src === 'file' ? ' from the bid form' : '');
+      control = ownerPricingInput(l);
+    } else {
+      detail = kind === 'quote' ? 'Not covered · Quote or assumed line total ($)'
+        : (l.pricing_mode === 'engineer' ? 'New item / Other' : 'Low confidence') + ' · Assumed line total ($)';
+      control = takeoffPriceInput(l);
+    }
+    rows.push(el('div', { class: 'pricing-row', 'data-pricing-row': l.row_id }, [
+      el('div', {}, [
+        el('div', { class: 'item-name', text: rowName(l) }),
+        el('div', { class: 'dim', text: [detail, quantity].filter(Boolean).join(' · ') }),
       ]),
-      cont ? contingencyControl(l, 'o') : el('input', { type: 'text', class: 'num', placeholder: 'amount $',
-        title: 'The owner\u2019s amount from the bid form, or a share of the subtotal such as "10%"',
-        value: amountCellText(l), 'data-fk': focusKey('o', l.row_id),
-        onchange: e => {
-          const r = parseAmountOrPct(e.target.value);
-          l.amount = r.amount || null;
-          l.amount_pct = r.pct || null;
-          l.amount_src = 'user';
-          e.target.value = amountCellText(l);
-          markStale(); afterInput(renderGrid); afterInput(renderOwnerSet); suggestBidders();
-          afterInput(() => renderTopAlerts(S.result));
-        } }),
+      control,
     ]));
+  }
+  $('#pricing-rows').replaceChildren(...rows);
+  $('#pricing-inputs').hidden = !rows.length;
+}
+
+function ownerPricingInput(l) {
+  return el('input', {
+    type: 'text', class: 'num', placeholder: 'Amount $ or %',
+    'data-col': 'amount', 'data-fk': focusKey('o', l.row_id, 'amount'),
+    'aria-label': 'Owner-set amount or percentage for ' + rowName(l),
+    required: requiresTakeoffPrice(l), 'aria-invalid': String(missingTakeoffPrice(l)),
+    value: amountCellText(l),
+    oninput: e => {
+      updateOwnerAmount(l, e.target.value);
+      e.target.setAttribute('aria-invalid', String(missingTakeoffPrice(l)));
+    },
+    onchange: e => {
+      updateOwnerAmount(l, e.target.value);
+      e.target.value = amountCellText(l);
+      afterInput(renderGrid); suggestBidders();
+      afterInput(() => renderTopAlerts(S.result));
+    },
   });
 }
 
@@ -2116,12 +2261,15 @@ function estimateRequest(n) {
     // a line given as a share of the rest (isContingencyLine) with no unit
     // or quantity goes as the bid form writes one: 1 LS
     items: S.lines.filter(l => l.include && !missingQuantity(l)).map(l => {
-      const share = isContingencyLine(l);
+      const mobilization = mobilizationPercent(l);
+      const share = isContingencyLine(l) || mobilization !== null;
       return {
         row_id: l.row_id, item_no: l.item_no, description: l.description,
         unit: share && !String(l.unit || '').trim() ? 'LS' : l.unit,
         quantity: share && !(l.quantity > 0) ? 1 : l.quantity,
         family: l.family || '', amount: l.amount, quote: l.quote,
+        pricing_mode: l.pricing_mode || '',
+        mobilization_pct: mobilization,
         amount_pct: l.amount > 0 ? null : (l.amount_pct > 0 ? l.amount_pct : null),
       };
     }),
@@ -2135,17 +2283,29 @@ function leftOutText(ls) {
     + ls.map(l => ((l.item_no ? l.item_no + ' ' : '') + l.description).trim()).join('; ') + '.';
 }
 
+function takeoffPriceHint(inc) {
+  const items = rows => rows.map(l => l.item_no || l.description || l.row_id).join(', ');
+  if (inc.some(l => l.classificationFailed)) return 'Classification failed. Edit the affected item or read the takeoff again.';
+  if (inc.some(l => l.description.trim() && (!l.cls || l.classifying))) return 'Checking item classifications…';
+  const missing = inc.filter(missingTakeoffPrice);
+  if (missing.length) return 'Enter a line total under Pricing inputs for ' + (missing.length === 1 ? 'item ' : 'items ')
+    + items(missing) + '. A quote or your own assumption is enough.';
+  const noQty = inc.filter(l => needsAssumedTotal(l) && missingQuantity(l));
+  return noQty.length ? 'Enter a quantity for ' + items(noQty) + ' to use the assumed line total.' : '';
+}
+
 function refreshEstimateButton() {
-  const b = $('#btn-estimate');
   const inc = S.lines.filter(l => l.include);
   const out = inc.filter(missingQuantity);
-  const n = inc.length - out.length;
-  const ready = !!(S.status && S.status.ready && S.options);
-  b.disabled = !(ready && n);
-  $('#estimate-hint').textContent = !ready ? 'Waiting for the estimator to load\u2026'
-    : !inc.length ? 'Read a takeoff first.'
-      : !n ? 'Every line still needs a quantity.'
-        : out.length ? leftOutText(out) : '';
+  const priceHint = takeoffPriceHint(inc);
+  const problem = !(S.status?.ready && S.options) ? 'Waiting for the estimator to load…'
+    : invalidBidders() ? BIDDERS_HINT : !inc.length ? 'Read a takeoff first.'
+    : priceHint || (out.length === inc.length ? 'Every line still needs a quantity.' : '');
+  for (const id of ['#btn-estimate', '#btn-reestimate']) $(id).disabled = !!problem || estimateInProgress;
+  $('#estimate-hint').textContent = problem || (out.length ? leftOutText(out) : '');
+  $('#takeoff-price-hint').textContent = priceHint;
+  $('#takeoff-price-hint').hidden = !priceHint;
+  $('#reestimate-hint').textContent = priceHint;
 }
 
 function markStale() {
@@ -2156,18 +2316,89 @@ function markStale() {
 
 /* ================================================================= RESULTS */
 
+let estimateInProgress = false;
+
 async function runEstimate() {
+  const priceHint = takeoffPriceHint(S.lines.filter(l => l.include));
+  if (priceHint || invalidBidders()) {
+    toast(priceHint || BIDDERS_HINT, 'err', 9000);
+    return;
+  }
   if (S.parse && S.parse.mock) {
     toast('These line items are mock OCR output and will not be priced.', 'err', 9000);
     return;
   }
   const req = estimateRequest(S.bidders.mode === 'user' && biddersValue() ? biddersValue() : 'auto');
-  const r = await postJSON('/api/estimate', req);
+  if (estimateInProgress) return;
+  const activeLines = S.lines;
+  const assumptions = () => JSON.stringify(S.lines.filter(l => l.include && needsAssumedTotal(l))
+    .map(l => [l.row_id, l.assumed_total]));
+  const submittedAssumptions = assumptions();
+  estimateInProgress = true;
+  refreshEstimateButton();
+  let r;
+  try { r = await postJSON('/api/estimate', req); }
+  finally { estimateInProgress = false; refreshEstimateButton(); }
+  const currentReq = estimateRequest(S.bidders.mode === 'user' && biddersValue() ? biddersValue() : 'auto');
+  if (S.lines !== activeLines || takeoffPriceHint(S.lines.filter(l => l.include)) || submittedAssumptions !== assumptions()
+      || JSON.stringify(currentReq) !== JSON.stringify(req)) {
+    markStale();
+    toast('Inputs changed while estimating. Click Estimate again to use the latest items.', 'err', 9000);
+    return;
+  }
+  const requested = new Map(req.items.map(l => [l.row_id, l]));
+  const takeoffById = new Map(S.lines.map(l => [l.row_id, l]));
+  const previous = new Map(((S.result || {}).lines || []).map(l => [l.row_id, l]));
+  (r.lines || []).forEach(l => {
+    const item = requested.get(l.row_id) || {};
+    l.pricing_mode = item.pricing_mode || '';
+    l.mobilization_pct = item.mobilization_pct || null;
+    const takeoff = takeoffById.get(l.row_id);
+    const assumed = takeoff && needsAssumedTotal(takeoff) ? Number(takeoff.assumed_total) : 0;
+    let w = S.ws.lines[l.row_id];
+    if (l.mobilization_pct || w?.mobilization_pct) {
+      if (!w) w = S.ws.lines[l.row_id] = { note: '' };
+      if (w.mobilization_pct !== l.mobilization_pct && (l.mobilization_pct || w.src === 'mobilization_pct')) {
+        Object.assign(w, { src: '', src_label: '', src_date: '', your_unit: null, your_amount: null,
+          raw: null, history_price: null, pickedHistory: false });
+      }
+      w.mobilization_pct = l.mobilization_pct;
+    }
+    const fromTakeoff = w?.src === 'you' && w.src_label === 'Takeoff assumption';
+    if (Number.isFinite(assumed) && assumed > 0 && l.quantity > 0) {
+      if (!w) w = S.ws.lines[l.row_id] = { note: '' };
+      // Keep a worksheet override on repeat estimates. A new takeoff total
+      // supersedes it. An inherited total follows changes to the quantity.
+      if (w.assumed_total !== assumed || fromTakeoff) {
+        useTakeoffAssumption(w, assumed, l.quantity);
+      }
+      w.assumed_total = assumed;
+    } else if (w) {
+      delete w.assumed_total;
+      if (fromTakeoff) {
+        Object.assign(w, { src: '', src_label: '', your_unit: null, your_amount: null });
+      }
+    }
+    const old = previous.get(l.row_id);
+    const newManualItem = l.pricing_mode === 'engineer' && old?.pricing_mode !== 'engineer';
+    const oldAutomatic = w?.src === 'model' || (w?.src === 'history' && !w.pickedHistory);
+    if (w && ((newManualItem && !['you', 'quote', 'owner-set'].includes(w.src))
+        || (engineerInput(l) && !engineerInput(old) && oldAutomatic))) {
+      w.src = ''; w.src_label = ''; w.your_unit = null; w.your_amount = null; w.raw = null; w.src_date = '';
+    }
+  });
   S.result = r;
   S.resultReq = req;
+  if (!S.ws.contTouched) S.ws.contingency = contingencyLines(r).length ? 0 : DEFAULT_CONTINGENCY;
   S.leftOut = S.lines.filter(l => l.include && missingQuantity(l));
   S.ws.refs = null;
   S.ws.refsReq = null;
+  S.ws.refsError = '';
+  if (worksheetBasis() === 'history') Object.values(S.ws.lines).forEach(w => {
+    if (w.src === 'history' && !w.pickedHistory) {
+      w.your_unit = null; w.raw = null; w.history_price = null; w.src_label = ''; w.src_date = '';
+    }
+  });
   S.stale = false;
   $('#stale-banner').hidden = true;
   if (S.bidders.mode === 'auto') {
@@ -2187,6 +2418,7 @@ async function runEstimate() {
 
 function clearResult() {
   S.result = null;
+  S.resultReq = null;
   S.stale = false;
   $('#sec-results').hidden = true;
   $('#sec-export').hidden = true;
@@ -2195,11 +2427,7 @@ function clearResult() {
   $('#jump-export').classList.add('off');
 }
 
-// A not-covered line has your number once you gave one: a vendor quote
-// (Project details) or a price of yours on the worksheet. The reminders --
-// the headline note, the alert, the P50/P80 "not included" line, the panel's
-// "needs a quote", the worksheet's "not covered" -- are for the lines still
-// without one (user, 2026-11-21: "if I filled in a number, it should go").
+// Pricing inputs and the worksheet share the amount for each not-covered line.
 function ncNumber(l) {
   if (!l) return null;
   if (l.quote > 0) return Number(l.quote);
@@ -2262,7 +2490,7 @@ document.addEventListener('click', e => {
 }, true);
 
 // What past public jobs paid for a line like a not-covered one: a rough idea
-// only, never in P50 / P80.
+// only, never in P50 / P70.
 function ncHintBox(h, label) {
   const unit = (h && h.unit) || 'unit';
   const kids = [el('div', { class: 'hp-title', text: 'Past public bids: ' + (label || 'this kind of item') })];
@@ -2281,14 +2509,14 @@ function ncHintBox(h, label) {
       text: e.project + (e.year ? ' (' + String(e.year).slice(0, 4) + ')' : '') + ': \u201c' + e.item + '\u201d, '
         + (isNum(e.quantity) ? qtyFmt(e.quantity) + ' ' + unit + ' at ' : '') + money(e.unit_price) + ' per ' + unit }))));
   }
-  kids.push(el('div', { class: 'hp-foot', text: 'A rough idea only, not in P50 / P80: size and scope vary a lot. Get a vendor quote.' }));
+  kids.push(el('div', { class: 'hp-foot', text: 'A rough idea only, not in P50 / P70: size and scope vary a lot. Get a vendor quote.' }));
   return el('div', {}, kids);
 }
 
 // One number per not-covered line (user, 2026-11-21: "fill one, the other
 // follows"): the vendor quote under Project details, the line's amount cell
 // in the takeoff and your price on the worksheet are the same number, kept on
-// the line as its quote. It stays outside P50 / P80, so a change needs no new
+// the line as its quote. It stays outside P50 / P70, so a change needs no new
 // estimate: the result and the request it came from take it too.
 function ncTakeoffLine(l) {
   return !!(l && l.cls && l.cls.coverage_class && !l.cls.owner_set_like);
@@ -2303,27 +2531,44 @@ function ncAdopt(rowId, v) {
   if (ri) { ri.quote = q; ri.amount = null; }
   const w = S.ws && S.ws.lines ? S.ws.lines[rowId] : null;
   if (w) {
-    w.src = q ? 'quote' : ''; w.src_label = q ? 'vendor quote' : '';
+    w.src = q ? 'quote' : ''; w.src_label = q ? 'Quote or assumption' : '';
     w.your_amount = q; w.your_unit = null; w.raw = null; w.src_date = '';
   }
   return q;
 }
 function setNcQuote(rowId, v) {
   ncAdopt(rowId, v);
-  afterInput(renderGrid); afterInput(renderQuotes);
+  refreshEstimateButton();
+  afterInput(renderGrid);
   if (S.result) afterInput(renderWsNow);
 }
-// the takeoff's amount cell on a not-covered line: the same quote
-function ncQuoteInput(l, i) {
+
+function takeoffPriceInput(l) {
+  const quote = ncTakeoffLine(l);
+  const field = quote ? 'quote' : 'assumption';
+  const value = () => quote ? l.quote : l.assumed_total;
+  const edit = input => {
+    const v = parseNum(input.value);
+    const cents = v > 0 ? Math.round(v * 100) / 100 : null;
+    if (quote) ncAdopt(l.row_id, cents);
+    else { l.assumed_total = cents > 0 ? cents : null; markStale(); }
+    const missing = l.include && !(value() > 0);
+    input.setAttribute('aria-invalid', String(missing));
+    refreshEstimateButton();
+  };
   return el('input', {
-    class: 'cellinput num' + (l.quote > 0 ? '' : ' hintfill'), type: 'text',
-    value: l.quote > 0 ? qtyFmt(l.quote) : '', 'data-col': 'amount', 'data-i': i,
-    'data-fk': focusKey('g', l.row_id, 'quote'), placeholder: 'quote $',
-    title: 'Not covered: your vendor quote for the whole line. The same number as under Project '
-      + 'details and your price on the OPCC worksheet; it stays outside P50 / P80.',
+    type: 'text', inputmode: 'decimal', required: l.include,
+    class: 'num',
+    'aria-invalid': String(l.include && !(value() > 0)), 'aria-label': 'Line total for ' + rowName(l),
+    value: value() > 0 ? qtyFmt(value()) : '', 'data-col': field,
+    'data-fk': focusKey(quote ? 'q' : 'a', l.row_id),
+    placeholder: 'Required $', title: 'Enter a positive dollar amount for the full quantity. A quote or your own assumption is enough.',
+    oninput: e => edit(e.target),
     onchange: e => {
-      setNcQuote(l.row_id, parseNum(e.target.value));
-      e.target.value = l.quote > 0 ? qtyFmt(l.quote) : '';
+      edit(e.target);
+      if (value() > 0) e.target.value = qtyFmt(value());
+      afterInput(renderGrid);
+      if (quote && S.result) afterInput(renderWsNow);
     },
   });
 }
@@ -2333,9 +2578,8 @@ function ncQuoteInput(l, i) {
 function renderNcReminders() {
   const r = S.result;
   if (!r) return;
-  renderHeadline(r);
+  renderTopAlerts(r);
   renderWarnings(r);
-  renderNotCovered(r);
 }
 
 function renderResult() {
@@ -2348,10 +2592,7 @@ function renderResult() {
     + ' · bid ' + (i.bid_date || 'date not given') + ' · ' + i.n_bidders + ' bidders ('
     + (i.bidders_source === 'rule N1' ? 'suggested' : 'yours') + ')';
   renderHeadline(r);
-  renderContext(r);
   renderWarnings(r);
-  renderNotCovered(r);
-  renderLowConf(r);
   renderLines(r);
   renderCompetition(r);
   renderSimilar(r);
@@ -2360,7 +2601,7 @@ function renderResult() {
 // The alerts above the estimate follow what has been filled in since (user,
 // 2026-11-21: "I filled the amount in and it is still there"): an owner-set
 // allowance given its amount leaves the red alert at once, and a short note
-// asks for Re-estimate to put it into P50 and P80.
+// asks for Re-estimate to put it into P50 and P70.
 function renderTopAlerts(r, box) {
   box = box || $('#r-top-alerts');
   if (!box || !r) return;
@@ -2368,12 +2609,16 @@ function renderTopAlerts(r, box) {
   const byId = new Map(S.lines.map(l => [l.row_id, l]));
   const given = x => { const l = byId.get(x.row_id); return !!(l && (l.amount > 0 || l.amount_pct > 0)); };
   (r.alerts || []).filter(a => a.placement === 'above_headline').forEach(a => {
+    if (a.code === 'cable_unit') {
+      box.appendChild(notice('caution', a.title, a.text));
+      return;
+    }
     if (a.code === 'allowance_missing') {
       const miss = (r.lines || []).filter(x => x.amount_missing);
       const still = miss.filter(x => !given(x));
       if (miss.length && !still.length) {
         box.appendChild(notice('info', null, 'Allowance amount' + (miss.length === 1 ? '' : 's')
-          + ' entered. Press Re-estimate to add ' + (miss.length === 1 ? 'it' : 'them') + ' to P50 and P80.'));
+          + ' entered. Press Re-estimate to add ' + (miss.length === 1 ? 'it' : 'them') + ' to P50 and P70.'));
         return;
       }
       if (still.length < miss.length) {
@@ -2401,220 +2646,24 @@ function renderHeadline(r) {
   const h = r.headline;
   const nc = r.not_covered;
   if (h.p50 === null || h.p50 === undefined) {
-    host.appendChild(notice('severe', nc.as_a_whole ? 'No estimate: the schedule is not covered as a whole'
-      : 'No estimate', nc.as_a_whole ? (nc.why || []).join('; ')
+    host.appendChild(notice('severe', nc.as_a_whole ? 'Model estimate unavailable for this schedule'
+      : 'Model estimate unavailable', nc.as_a_whole ? (nc.why || []).join('; ')
         + ' — price the job from vendor / specialty quotes.'
       : 'The estimator could not price this schedule; see the warnings below.'));
-    return;
   }
-  const open = ncOpen(r).length;
-  const cov = h.covered_only && open ? el('div', { class: 'covnote', text: 'Covered lines only — '
-    + open + ' not-covered line' + (open === 1 ? ' is' : 's are') + ' not in this figure.' }) : null;
-  const band = (b, lab) => b ? el('div', { class: 'band' }, [
-    el('span', { class: 'bl', text: lab }),
-    el('span', { class: 'bv', text: short$(b[0]) + ' – ' + short$(b[1]) })]) : null;
-  // a schedule with a contingency: the subtotal, the contingency below it,
-  // then the figure as their total (user, 2026-11-21)
-  const split = k => {
-    const c = h.contingency, v = c && c[k];
-    if (!v) return null;
-    return el('div', { class: 'csplit' }, [
-      el('span', { class: 'cl', text: 'Subtotal' }), el('span', { class: 'cv', text: money(v.subtotal) }),
-      el('span', { class: 'cl', text: contingencyLabel(c) }), el('span', { class: 'cv', text: '+ ' + money(v.contingency) }),
-    ]);
-  };
-  // a click on P50 or P80 sets where the worksheet's prices start (user,
-  // 2026-11-21: "I click P50 and it switches to P50"); the chosen one leads
-  const pickCard = (b, kids) => {
-    const on = (S.ws.basis || 'p80') === b;
-    return el('div', { class: 'bigcard pick' + (on ? ' lead chosen' : ''), role: 'button', tabindex: '0',
-      'aria-pressed': String(on), 'data-basis': b,
-      title: on ? 'Your worksheet uses these prices' : 'Use ' + b.toUpperCase() + ' prices in your worksheet',
-      onclick: e => { if (!(e.target.closest && e.target.closest('a, button, summary, details, input, select'))) setBasis(b); },
-      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setBasis(b); } } },
-      kids.concat([el('div', { class: 'usebasis', text: on ? '\u2713 Your worksheet uses these prices'
-        : 'Click to use ' + b.toUpperCase() + ' prices in your worksheet' })]));
-  };
-  host.appendChild(el('div', { class: 'headline' }, [
-    pickCard('p50', [
-      el('div', { class: 'cap', text: 'Expected low bid (P50)' }),
-      split('p50'),
-      el('div', { class: 'big' + (h.contingency ? ' sum' : ''), text: money(h.p50) }),
-      el('div', { class: 'expl', text: 'Our best single estimate of the low bid: as likely to be '
-        + 'too high as too low.' }),
-      band(h.p50_band, 'Half of past jobs landed within'),
-      cov,
-    ].filter(Boolean)),
-    pickCard('p80', [
-      el('div', { class: 'cap', text: 'Recommended OPCC (P80)' }),
-      split('p80'),
-      el('div', { class: 'big' + (h.contingency ? ' sum' : ''), text: money(h.p80) }),
-      el('div', { class: 'expl', text: 'A cautious figure: the low bid came in at or below this on about 80% '
-        + 'of past jobs' + (h.p80_multiplier ? ' (' + h.p80_multiplier.toFixed(2) + ' \u00d7 the expected low bid).' : '.') }),
-      band(h.p80_band, '80% of past jobs landed within'),
-      cov ? cov.cloneNode(true) : null,
-    ].filter(Boolean)),
-    el('div', { class: 'calib' }, [
-      el('div', { text: 'The ranges come from ' + (h.calibration_n || '?') + ' past '
-        + (h.calibration_market === 'txdot' ? 'TxDOT' : 'city / county')
-        + ' jobs, each estimated only from bids made before it.' }),
-      h.fixed_total ? el('div', { text: 'Includes ' + money(h.fixed_total)
-        + ' of owner-set money (allowances) at face value.' }) : null,
-      el('details', { class: 'fold howcalc' }, [
-        el('summary', { text: 'How this was calculated' }),
-        el('div', { class: 'howbody', text: 'P50 starts from what bidders charged for the same kinds of '
-          + 'items on earlier public jobs (the median bid, brought to today\u2019s prices), less the usual '
-          + 'gap between the median and the lowest bid for this many bidders. It is then multiplied by '
-          + (h.level_correction || 1).toFixed(2) + ', a correction measured on how our past estimates '
-          + 'compared with the actual low bids. P80 = P50 \u00d7 '
-          + (h.p80_multiplier ? h.p80_multiplier.toFixed(2) : '?') + ': the multiplier that kept the '
-          + 'low bid at or under P80 on about 80% of those past jobs.' }),
-      ]),
-    ]),
+  const modelButton = basis => el('button', {
+    type: 'button', class: 'bigcard', 'data-basis': basis, 'data-fk': focusKey('basis', basis),
+    'aria-pressed': String(isNum(h[basis]) && worksheetBasis() === basis), disabled: !isNum(h[basis]),
+    text: basisLabel(basis),
+    onclick: () => setBasis(basis),
+  });
+  host.appendChild(el('div', { class: 'basis-instruction', id: 'worksheet-model-label', text: 'Model for worksheet unit prices' }));
+  host.appendChild(el('div', { class: 'headline', role: 'group', 'aria-labelledby': 'worksheet-model-label' }, [
+    modelButton('p50'),
+    modelButton('p70'),
   ]));
-  host.appendChild(meaningBox(r));
-}
-
-// What P50 and P80 mean, in plain words and with this job's own numbers
-// (user, 2026-11-21: "\u5728 UI \u52a0\u5165\u5bf9 P50 P80 \u7684\u89e3\u91ca"). Always visible, not a
-// tooltip: the people reading it are estimators and their managers.
-function meaningBox(r) {
-  const h = r.headline, c = r.context || {}, nc = r.not_covered || {};
-  const gap = h.p50 ? h.p80 / h.p50 - 1 : null;
-  const over = c.median_overshoot !== undefined && c.median_overshoot !== null
-    ? pct(c.median_overshoot) : null;
-  const items = [
-    el('li', {}, [el('b', { text: 'P50 ' + money(h.p50) + ' is the middle estimate.' }),
-      document.createTextNode(' On past jobs like this one, the lowest bid came in above it about '
-        + 'half the time and below it about half the time. Use it as a best guess.')]),
-    el('li', {}, [el('b', { text: 'P80 ' + money(h.p80) + ' adds a safety margin'
-        + (gap !== null ? ' (+' + Math.round(100 * gap) + '%)' : '') + '.' }),
-      document.createTextNode(' The lowest bid came in at or under it on about 4 out of 5 past jobs, '
-        + 'so an OPCC set at P80 falls short of the low bid only about 1 time in 5.'
-        + (over ? ' The price of that safety: when the low bid does come in under P80, P80 is '
-          + 'typically about ' + over + ' above it.' : ''))]),
-    el('li', {}, [el('b', { text: 'Which to use.' }),
-      document.createTextNode(' P80 when coming in under the low bid is the costly mistake, for '
-        + 'example a budget that must not run short; P50 for a best guess.')]),
-  ];
-  const open = ncOpen(r).length;
-  if (h.covered_only && open) items.push(el('li', {}, [el('b', { text: 'Not included.' }),
-    document.createTextNode(' Neither figure contains the ' + open + ' not-covered line'
-      + (open === 1 ? '' : 's') + ' still without a number; add vendor quotes for '
-      + (open === 1 ? 'it' : 'them') + '.')]));
-  const mk = c.market === 'txdot' ? 'TxDOT' : 'city / county';
-  const more = [
-    'Before the bids open, nobody knows what the low bid will be. What the estimate can say is where '
-      + 'it is likely to land: the curve on the left. The higher the curve, the more likely that amount; '
-      + 'the whole area under it is every way the bidding could turn out.',
-    'P50 is the line that splits that area in half. The low bid is as likely to come in under it as '
-      + 'over it, so it is the best single guess.',
-    'P80 sits further right, where 80% of the area is to its left: the low bid comes in at or under '
-      + 'P80 four times out of five. The shaded 20% to its right is the chance that it still comes in higher.',
-    'The picture on the right shows the same thing as a running total. Go up from an amount to the '
-      + 'curve and across: that is the share of jobs whose low bid came in at or under that amount. '
-      + '50% is reached at P50 and 80% at P80.',
-    // today the gap is one share per market (user's question, 2026-11-21)
-    'The distance between the two lines comes from how far estimates missed on past ' + mk + ' jobs, '
-      + 'not from this job alone: today it is the same share on every ' + mk + ' job'
-      + (h.p80_multiplier ? ' (P80 = P50 \u00d7 ' + h.p80_multiplier.toFixed(2) + ')' : '')
-      + '. It does not yet widen for an unusual job or narrow for a well-referenced one.'
-      + (gap !== null ? ' On this job P80 is ' + Math.round(100 * gap) + '% above P50.' : ''),
-    'How the curve is known: ' + (c.lettings ? c.lettings + ' past ' + mk + ' jobs' : 'past jobs')
-      + ' were each estimated using only bids made before them and compared with their actual low bid. '
-      + 'The spread of those misses is the width of the curve.',
-  ];
-  // folded until asked for (user, 2026-11-21: "collapsed; it expands only
-  // when they click"), then a fuller explanation with a picture of the idea
-  // stays as you left it when the headline is drawn again
-  const box = el('details', { class: 'meaning fold', open: !!S.meaningOpen }, [
-    el('summary', { class: 'mtitle', text: 'What P50 and P80 mean' }),
-    el('div', { class: 'mbody' }, [
-      el('ul', {}, items),
-      el('div', { class: 'mcharts', html: p50p80Picture() }),
-      el('div', { class: 'mnote', text: 'An illustration of the idea, not this job\u2019s data.' }),
-      el('div', { class: 'mmore' }, more.map(t => el('p', { text: t }))),
-    ]),
-  ]);
-  box.addEventListener('toggle', () => { S.meaningOpen = box.open; });
-  return box;
-}
-
-// The picture behind P50 and P80, drawn from a textbook curve, not from any
-// job (user, 2026-11-21: "a theoretical picture ... which line is P50 and
-// which is P80"). Left: how likely each low bid is, the area split 50 / 30 /
-// 20 by the P50 and P80 lines. Right: the same as a running total, 50% at
-// P50 and 80% at P80. A lognormal curve with spread 0.36: P80 = 1.35 x P50.
-function p50p80Picture() {
-  const s = 0.36, x0 = 0.45, x1 = 2.15, W = 340, H = 200, L = 34, R = 12, T = 26, B = 36;
-  const p80 = Math.exp(0.8416 * s);
-  const pdf = x => Math.exp(-Math.pow(Math.log(x), 2) / (2 * s * s)) / (x * s * Math.sqrt(2 * Math.PI));
-  const erf = z => {           // Abramowitz and Stegun 7.1.26
-    const t = 1 / (1 + 0.3275911 * Math.abs(z));
-    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t
-      + 0.254829592) * t * Math.exp(-z * z);
-    return z >= 0 ? y : -y;
-  };
-  const cdf = x => 0.5 * (1 + erf(Math.log(x) / (s * Math.SQRT2)));
-  const X = x => L + (x - x0) / (x1 - x0) * (W - L - R);
-  const ymax = 1.25;
-  const Yd = v => H - B - v / ymax * (H - B - T);
-  const Yc = v => H - B - v * (H - B - T);
-  const f = n => n.toFixed(1);
-  const pts = (fn, a, b, Y) => {
-    const out = [];
-    for (let k = 0; k <= 90; k++) { const x = a + (b - a) * k / 90; out.push(f(X(x)) + ',' + f(Y(fn(x)))); }
-    return out;
-  };
-  const area = (a, b, cls) => '<polygon class="' + cls + '" points="' + f(X(a)) + ',' + f(Yd(0)) + ' '
-    + pts(pdf, a, b, Yd).join(' ') + ' ' + f(X(b)) + ',' + f(Yd(0)) + '"/>';
-  const vline = (x, y, cls) => '<line class="' + cls + '" x1="' + f(X(x)) + '" y1="' + f(y) + '" x2="'
-    + f(X(x)) + '" y2="' + f(H - B) + '"/>';
-  const txt = (x, y, t, cls, anchor) => '<text class="' + (cls || '') + '" x="' + f(x) + '" y="' + f(y)
-    + '" text-anchor="' + (anchor || 'middle') + '">' + t + '</text>';
-  const axis = '<line class="pp-axis" x1="' + L + '" y1="' + (H - B) + '" x2="' + (W - R) + '" y2="' + (H - B) + '"/>';
-  // left: how likely each low bid is
-  const left = '<svg class="pp" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="'
-    + 'A curve of how likely each low bid is. The P50 line splits the area in half; 80% of the area is left of the P80 line.">'
-    + area(x0, 1, 'pp-r50') + area(1, p80, 'pp-r30') + area(p80, x1, 'pp-r20')
-    + '<polyline class="pp-curve" points="' + pts(pdf, x0, x1, Yd).join(' ') + '"/>'
-    + vline(1, T - 6, 'pp-l50') + vline(p80, T - 6, 'pp-l80') + axis
-    + txt(X(1), T - 10, 'P50', 'pp-t50') + txt(X(p80), T - 10, 'P80', 'pp-t80')
-    + txt(X(0.78), Yd(0.35), '50%', 'pp-big') + txt(X((1 + p80) / 2), Yd(0.35), '30%', 'pp-big')
-    + txt(X(1.62), Yd(0.04), '20%', 'pp-big')
-    + txt(L, H - B + 16, 'lower', '', 'start') + txt(W - R, H - B + 16, 'higher', '', 'end')
-    + txt((L + W - R) / 2, H - 6, 'the low bid', '')
-    + txt(L, 14, 'how likely', '', 'start') + '</svg>';
-  // right: the running total
-  const c50 = 0.5, c80 = 0.8;
-  const hguide = (v, x, cls) => '<polyline class="' + cls + '" points="' + L + ',' + f(Yc(v)) + ' '
-    + f(X(x)) + ',' + f(Yc(v)) + ' ' + f(X(x)) + ',' + f(H - B) + '"/>';
-  const right = '<svg class="pp" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="'
-    + 'The running total: the share of jobs with the low bid at or under each amount reaches 50% at P50 and 80% at P80.">'
-    + '<line class="pp-axis" x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (H - B) + '"/>' + axis
-    + hguide(c50, 1, 'pp-g50') + hguide(c80, p80, 'pp-g80')
-    + '<polyline class="pp-curve" points="' + pts(cdf, x0, x1, Yc).join(' ') + '"/>'
-    + txt(L - 4, Yc(1) + 4, '100%', '', 'end') + txt(L - 4, Yc(c80) + 4, '80%', 'pp-t80', 'end')
-    + txt(L - 4, Yc(c50) + 4, '50%', 'pp-t50', 'end') + txt(L - 4, Yc(0) + 4, '0%', '', 'end')
-    + txt(X(1), H - B + 16, 'P50', 'pp-t50') + txt(X(p80), H - B + 16, 'P80', 'pp-t80')
-    + txt((L + W - R) / 2, H - 6, 'the low bid', '')
-    + txt(L, 14, 'share of jobs at or under it', '', 'start') + '</svg>';
-  return left + right;
-}
-
-function renderContext(r) {
-  const c = r.context;
-  const host = $('#r-context');
-  host.innerHTML = '';
-  if (!c) return;
-  host.appendChild(el('div', { class: 'context' }, [
-    el('b', { text: 'How accurate this has been: ' }),
-    document.createTextNode('on ' + c.lettings + ' past ' + (c.market === 'txdot' ? 'TxDOT' : 'city / county')
-      + ' jobs (' + String(c.label || '').replace(/^.*?(\d{4}\D\d{2})\s*$/, '$1') + '), each estimated only from '
-      + 'bids made before it, the expected low bid was typically within ' + pct(c.p50_median_error)
-      + ' of the actual low bid. The recommended OPCC was below the low bid on ' + pct(c.p80_under)
-      + ' of jobs; when above it, typically by ' + pct(c.median_overshoot) + '.'),
-  ]));
+  if (isNum(h.p50) && !isNum(h.p70)) host.appendChild(notice('caution', 'P70 unavailable',
+    'P50 is available for automatic worksheet prices.'));
 }
 
 // Alerts are decided on the result's keys by the server; the estimator's own
@@ -2635,112 +2684,16 @@ function renderWarnings(r) {
       if (a.code === 'not_covered') {
         a = Object.assign({}, a, { more: 0,
           title: open.length + ' line' + (open.length === 1 ? ' has' : 's have') + ' no bid history and '
-            + (open.length === 1 ? 'is' : 'are') + ' left out of P50 and P80.',
-          items: open.map(l => String(l.description || l.item_no || '').slice(0, 60)) });
+            + (open.length === 1 ? 'is' : 'are') + ' left out of P50 and P70.',
+          items: open.map(l => String(l.description || l.item_no || '')) });
       }
       host.appendChild(a.level === 'info' ? notice('info', null, a.text) : ackNotice(a));
     });
   const ws = r.warnings || [];
   if (!ws.length) return;
   host.appendChild(el('details', { class: 'fold warnfold' }, [
-    el('summary', { text: 'How this was calculated \u2014 technical notes (' + ws.length + ')' }),
+    el('summary', { text: 'Calculation notes (' + ws.length + ')' }),
     el('ul', { class: 'warnlist' }, ws.map(w => el('li', { text: w }))),
-  ]));
-}
-
-function renderNotCovered(r) {
-  const nc = r.not_covered;
-  const host = $('#r-notcovered');
-  host.innerHTML = '';
-  $('#nc-sub').textContent = nc.n ? nc.n + ' line' + (nc.n === 1 ? '' : 's') : 'none';
-  if (!nc.n) {
-    host.appendChild(el('div', { class: 'muted-note', text: 'Every line has comparable bid '
-      + 'history; nothing needs a vendor quote. (Pumps, generators and electrical gear, '
-      + 'prefab / pedestrian bridges, tanks and process equipment, specialty buildings, '
-      + 'synthetic turf / play equipment and meter vaults are listed here when present.)' }));
-    return;
-  }
-  const open = ncOpen(r);
-  host.appendChild(open.length
-    ? notice('caution', 'The expected low bid and the recommended OPCC above EXCLUDE these lines.',
-      'They are specialty items with almost no comparable bid history, so any figure '
-      + 'from history would be a guess. Price them from vendor quotes (enter them under '
-      + 'Project details) and add them.')
-    : el('div', { class: 'muted-note', text: 'Every not-covered line has your number. They stay outside '
-      + 'P50 and P80 (no comparable bid history); your numbers are added in the worksheet.' }));
-  const byId = new Map((r.lines || []).map(x => [x.row_id, x]));
-  host.appendChild(el('table', { class: 'mini' }, [
-    el('thead', {}, el('tr', {}, ['Item', 'Description', 'Class', 'Qty', 'Unit', 'Vendor quote']
-      .map((h, k) => el('th', { class: k >= 3 && k !== 4 ? 'num' : '', text: h })))),
-    el('tbody', {}, nc.lines.map(l => el('tr', {}, [
-      el('td', { text: l.item_no }), el('td', { text: l.description }),
-      el('td', {}, hintPop(el('span', { text: l.class_label }),
-        () => ncHintBox((byId.get(l.row_id) || {}).nc_hint, l.class_label))),
-      el('td', { class: 'num', text: qtyFmt(l.quantity) }),
-      el('td', { text: l.unit }),
-      // the line's one number (setNcQuote), as it stands now
-      el('td', { class: 'num', text: ncNumber(byId.get(l.row_id)) !== null
-        ? money(ncNumber(byId.get(l.row_id))) : 'needs a quote' }),
-    ]))),
-  ]));
-  // the complete total from the same numbers, so it follows every change
-  // without a new estimate (P50 / P80 leave these lines out)
-  const nums = nc.lines.map(l => ncNumber(byId.get(l.row_id)));
-  const have = nums.filter(v => v !== null);
-  const h = r.headline || {};
-  if (have.length && have.length === nums.length && isNum(h.p50)) {
-    const qt = have.reduce((a, b) => a + b, 0);
-    host.appendChild(el('div', { class: 'complete' }, [
-      el('div', {}, [el('span', { class: 'cl', text: 'Complete expected low bid (P50 + quotes ' + money(qt) + ')' }),
-        el('span', { class: 'cv', text: money(h.p50 + qt) })]),
-      isNum(h.p80) ? el('div', {}, [el('span', { class: 'cl', text: 'Complete recommended OPCC (P80 + quotes)' }),
-        el('span', { class: 'cv', text: money(h.p80 + qt) })]) : null,
-    ]));
-  } else {
-    host.appendChild(el('div', { class: 'muted-note', text: have.length + ' of ' + nums.length
-      + ' quoted — the complete total appears once every not-covered line has a quote.' }));
-  }
-}
-
-function renderLowConf(r) {
-  const lc = r.low_confidence;
-  const host = $('#r-lowconf');
-  host.innerHTML = '';
-  const lines = lc.lines || [];
-  if (!lines.length) {
-    host.appendChild(el('div', { class: 'muted-note', text: 'No mobilization or general-condition '
-      + 'lump sum in the priced lines.' }));
-    return;
-  }
-  host.appendChild(el('div', { class: 'muted-note', style: 'margin-bottom:8px', text:
-    'Bidders price these very differently and our lump-sum prices barely move with job size, '
-    + 'so the amounts are a reference only; P50 and P80 are not changed by this panel. Each '
-    + 'class is set against the share of the job the low bidders of earlier ' + (r.inputs.market === 'txdot' ? 'TxDOT' : 'city / county')
-    + ' jobs gave it. ' + lc.guide }));
-  const rows = lines.map(g => {
-    const h = g.history;
-    const pos = g.position;
-    const its = (g.items || []).filter(x => x);
-    return el('tr', {}, [
-      el('td', {}, [el('div', { text: g.label }),
-        its.length ? el('div', { class: 'dim', text: 'item ' + its.join(', ') }) : null]),
-      el('td', { class: 'num', text: g.ours_p50 !== null ? money(g.ours_p50) : '—' }),
-      el('td', { class: 'num', text: pct(g.share_of_p50, 1) }),
-      el('td', { class: 'num', text: h ? pct(h.p25, 1) + ' – ' + pct(h.p75, 1) : '—',
-        title: h ? 'median ' + pct(h.median, 1) + '; ' + h.lettings + ' earlier jobs, '
-          + h.size_label + (h.scope === 'size' ? ' (rest of the job)' : '') : '' }),
-      el('td', { class: 'num', text: g.implied_range ? money(g.implied_range[0]) + ' – '
-        + money(g.implied_range[1]) : 'too few past jobs' }),
-      el('td', {}, pos ? el('span', { class: 'badge ' + (pos === 'within' ? 'ok' : 'thin'),
-        text: pos === 'within' ? 'within the range'
-          : pos === 'above' ? 'above: likely too high here' : 'below: likely too low here' }) : null),
-    ]);
-  });
-  host.appendChild(el('table', { class: 'mini' }, [
-    el('thead', {}, el('tr', {}, ['Item', 'Ours (in the expected low bid)', 'Share of it',
-      'Earlier low bidders (p25–p75)', 'Implied $ range', 'Ours is']
-      .map((t, k) => el('th', { class: k >= 1 && k <= 4 ? 'num' : '', text: t })))),
-    el('tbody', {}, rows),
   ]));
 }
 
@@ -2749,50 +2702,123 @@ function accBadge(a) {
   const cls = 'acc ' + a.tier + (a.weak ? ' weak' : '');
   const prefix = a.tier === 'na' ? '' : a.weak === 'lump_sum' ? 'LS · '
     : a.weak === 'unclassified' ? '? · ' : a.weak === 'allowance' ? 'allow · ' : '';
-  return el('span', { class: cls, title: a.tooltip || '', text: prefix + a.text });
+  const label = prefix + a.text;
+  return el('span', { class: cls, title: a.tooltip || '', text: label.charAt(0).toUpperCase() + label.slice(1) });
 }
 
 /* ------------------------------------------------------ the OPCC worksheet */
 
-// Per line: the model's unit price, the reference range, the accuracy badge,
-// The worksheet starts from the model's P80 or its P50 (user, 2026-11-21:
-// "give people the choice"; one click switches, one click switches back,
-// and a switch replaces the prices changed meanwhile). A line's P80 price is
-// its P50 price x the market's P80 multiplier, as the headline's P80 is.
-function wsMult() {
-  if (S.ws.basis === 'p50') return 1;
-  const h = (S.result && S.result.headline) || {};
-  if (isNum(h.p80_multiplier) && h.p80_multiplier > 0) return Number(h.p80_multiplier);
-  return h.p50 && h.p80 ? h.p80 / h.p50 : 1;
+// New worksheets start at P70. Keep the meaning of older saved bases.
+function worksheetBasis() {
+  if (['p50', 'p80', 'history'].includes(S.ws.basis)) return S.ws.basis;
+  const h = S.result?.headline;
+  return h && !isNum(h.p70) && isNum(h.p50) ? 'p50' : 'p70';
 }
-function basisLabel() { return S.ws.basis === 'p50' ? 'P50' : 'P80'; }
-function modelUnit(l) { return l && l.unit_price_p50 ? l.unit_price_p50 * wsMult() : null; }
-// prices of yours, picks and engineer inputs: what a switch would replace
-function wsChanged() {
-  return ((S.result && S.result.lines) || []).filter(l => {
-    const w = S.ws.lines[l.row_id];
-    return w && w.src && !['model', 'quote', 'owner-set'].includes(w.src);
-  }).length;
+function basisMultiplier(basis) {
+  if (basis === 'history') return null;
+  if (basis === 'p50') return 1;
+  const h = (S.result && S.result.headline) || {};
+  const multiplier = h[basis + '_multiplier'];
+  if (isNum(multiplier) && multiplier > 0) return Number(multiplier);
+  return isNum(h.p50) && h.p50 > 0 && isNum(h[basis]) && h[basis] > 0
+    ? h[basis] / h.p50 : null;
+}
+function wsMult() { return basisMultiplier(worksheetBasis()); }
+function basisLabel(basis = worksheetBasis()) { return basis === 'history' ? 'Recent bid median' : basis.toUpperCase(); }
+function modelBasis() { return worksheetBasis() === 'history' ? 'p70' : worksheetBasis(); }
+function modelLabel() { return modelBasis().toUpperCase(); }
+function modelUnit(l, basis = modelBasis()) {
+  if (!isNum(((S.result || {}).headline || {})[basis])) return null;
+  const multiplier = basisMultiplier(basis);
+  return l && isNum(l.unit_price_p50) && isNum(multiplier) ? l.unit_price_p50 * multiplier : null;
+}
+function historyPrice(l) { return (wsRefs(l) || {}).history_price || null; }
+function availableHistory(hp) {
+  return hp && hp.status === 'available' && hp.n_projects === 3
+    && Array.isArray(hp.references) && hp.references.length === 3
+    && isNum(hp.unit_price) && hp.unit_price > 0;
+}
+function recentUnit(l) {
+  const hp = historyPrice(l);
+  return availableHistory(hp) && !engineerInput(l) && !shareOrContingency(l)
+    && !['owner_set', 'not_covered', 'not_covered_whole'].includes(l.status) ? Number(hp.unit_price) : null;
+}
+function historyRate(value, raw = false) {
+  return isNum(value) ? '$' + Number(value).toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: raw ? 8 : 2,
+  }) : '—';
+}
+function historySource(hp) {
+  return 'Recent bid median' + (hp && hp.target_year ? ' adjusted to ' + hp.target_year + ' prices' : '')
+    + ((hp && hp.references) || []).map(r => {
+    const adjusted = isNum(r.adjusted_median) ? ' adjusted ' + historyRate(r.adjusted_median, true) : '';
+    return ' · ' + [r.owner, r.project, r.date].filter(Boolean).join(' / ')
+      + ': bid median ' + historyRate(r.median_unit, true) + (r.unit ? '/' + r.unit : '') + adjusted
+      + (isNum(r.escalation) ? ' (×' + Number(r.escalation).toFixed(4) + ')' : '');
+  }).join('');
+}
+function historyDate(hp) { return ((hp && hp.references) || []).map(r => r.date).filter(Boolean).sort().join('; '); }
+function historyReason(l) {
+  if (engineerInput(l)) return engineerInputLabel(l);
+  if (S.ws.refsError) return 'Recent bids unavailable; enter your unit price.';
+  if (!S.ws.refs) return 'Loading recent bids';
+  const hp = historyPrice(l);
+  return (hp && hp.reason) || 'No qualified recent bid median; enter your unit price.';
+}
+function historySummary(hp) {
+  const refs = (hp && hp.references) || [];
+  if (!refs.length) return '';
+  return refs.length + ' recent project' + (refs.length === 1 ? '' : 's')
+    + (availableHistory(hp) ? (hp.target_year ? ' · adjusted to ' + hp.target_year + ' prices' : '')
+      : hp.status === 'engineer_review' ? ' · engineer review'
+        : refs.length < 3 ? ' · 3 required' : ' · price adjustment unavailable');
+}
+function referenceRange(l) {
+  const cell = el('td', { class: 'num money ref-range' });
+  if (!S.ws.refs) {
+    cell.appendChild(el('span', { class: 'dim', text: S.ws.refsError ? 'Unavailable' : 'Loading' }));
+    return cell;
+  }
+  const hp = historyPrice(l);
+  const refs = (hp && hp.references) || [];
+  const values = refs.map(r => r.adjusted_median).filter(v => isNum(v) && v > 0).map(Number);
+  cell.title = 'Selected recent projects’ bidder medians, adjusted to the target bid year. Open this line for original bids and price adjustments.';
+  if (!refs.length) cell.appendChild(el('span', { class: 'dim', text: '—' }));
+  else {
+    cell.appendChild(el('div', { text: values.length === refs.length
+      ? historyRate(Math.min(...values)) + ' – ' + historyRate(Math.max(...values)) : 'Adjustment unavailable' }));
+    cell.appendChild(el('div', { class: 'dim', text: availableHistory(hp)
+      ? 'Median ' + historyRate(hp.unit_price) + ' · ' + refs.length + ' projects'
+      : refs.length + ' recent project' + (refs.length === 1 ? '' : 's') + (refs.length < 3 ? ' · 3 required' : '') }));
+  }
+  return cell;
 }
 function setBasis(b) {
-  if (!S.result || S.ws.basis === b) return;
-  const n = wsChanged();
-  if (n && !window.confirm('Start from the model\u2019s ' + (b === 'p50' ? 'P50' : 'P80') + ' prices? '
-      + n + ' price' + (n === 1 ? '' : 's') + ' you changed will be replaced.')) return;
-  S.ws.basis = b;
-  // every price goes back to the model's at this level; notes, vendor quotes
-  // and owner-set amounts stay
-  Object.values(S.ws.lines).forEach(w => {
-    if (!['quote', 'owner-set'].includes(w.src)) {
-      w.src = ''; w.src_label = ''; w.your_unit = null; w.raw = null; w.src_date = '';
+  if (!S.result || !['p50', 'p70'].includes(b) || S.ws.basis === b) return;
+  if (!isNum((S.result.headline || {})[b])) {
+    toast(basisLabel(b) + ' is not available for this estimate. Re-estimate before choosing it.', 'err');
+    return;
+  }
+  for (const w of Object.values(S.ws.lines)) {
+    if (w.src === 'history' && !w.pickedHistory) {
+      Object.assign(w, { src: '', src_label: '', src_date: '', raw: null, your_unit: null, history_price: null });
+    } else if (['model_p50', 'model_p70', 'model_p80'].includes(w.src)) {
+      w.src = 'model';
     }
-  });
+  }
+  S.ws.basis = b;
+  for (const card of document.querySelectorAll('#r-headline [data-basis]')) {
+    card.setAttribute('aria-pressed', String(card.dataset.basis === b));
+  }
   afterInput(renderWsNow);
 }
 
-// YOUR unit price (default: the model's; quick picks from the references and
-// the similar projects), your amount and a note. Your prices and the OPCC
-// they add up to are output only: estimateRequest() never sends them.
+function useTakeoffAssumption(w, total, quantity) {
+  Object.assign(w, { src: 'you', src_label: 'Takeoff assumption', src_date: '',
+    your_unit: total / quantity, your_amount: null, raw: null, history_price: null, pickedHistory: false });
+}
+
+// Your unit price, amount and note belong only to the worksheet.
 function wsLine(l) {
   let w = S.ws.lines[l.row_id];
   if (!w) {
@@ -2814,19 +2840,42 @@ function wsLine(l) {
     // a price of yours from an older worksheet becomes the line's one number
     ncAdopt(l.row_id, w.your_unit * (Number(l.quantity) > 0 ? Number(l.quantity) : 1));
   } else if ((l.status === 'not_covered' || l.status === 'not_covered_whole') && l.quote > 0) {
-    w.src = 'quote'; w.src_label = 'vendor quote'; w.your_amount = l.quote; w.your_unit = null;
+    w.src = 'quote'; w.src_label = 'Quote or assumption'; w.your_amount = l.quote; w.your_unit = null;
+  } else if (l.mobilization_pct && (!w.src || w.src === 'mobilization_pct')) {
+    const base = wsSubtotal({ excludeMobilization: true });
+    w.src = 'mobilization_pct'; w.raw = null;
+    w.src_label = l.mobilization_pct + '% of ' + (base === null ? 'other construction items'
+      : money(base, 2) + ' in other construction items');
+    w.your_amount = base === null ? null : base * l.mobilization_pct / 100;
+    w.your_unit = w.your_amount !== null && l.quantity > 0 ? w.your_amount / l.quantity : null;
+  } else if (!w.src && w.assumed_total > 0 && l.quantity > 0) {
+    useTakeoffAssumption(w, w.assumed_total, l.quantity);
   } else if (!w.src && engineerInput(l)) {
     // the engineer sets it: no default price of yours (the model's price
     // stays a quick pick)
     w.your_unit = null; w.raw = null; w.src_label = engineerInputLabel(l);
-  } else if ((!w.src || w.src === 'model') && l.unit_price_p50) {
-    w.src = 'model'; w.src_label = 'model ' + basisLabel() + ' price'; w.raw = modelUnit(l);
+  } else if (worksheetBasis() === 'history' && (!w.src || (w.src === 'history' && !w.pickedHistory))) {
+    const hp = historyPrice(l);
+    if (isNum(recentUnit(l))) {
+      w.src = 'history'; w.raw = Number(hp.unit_price); w.history_price = hp;
+      w.src_label = historySource(hp); w.src_date = historyDate(hp);
+    } else {
+      w.your_unit = null; w.raw = null; w.history_price = null;
+      w.src_label = historyReason(l); w.src_date = '';
+    }
+  } else if (worksheetBasis() !== 'history' && (!w.src || w.src === 'model')) {
+    w.raw = l.status === 'priced' ? modelUnit(l) : null;
+    w.src = isNum(w.raw) ? 'model' : '';
+    w.src_label = w.src ? 'Model ' + modelLabel() + ' price' : '';
+    if (!w.src) w.your_unit = null;
   }
   // a price taken from the model or a quick pick follows the rounding
   // setting (a printed cap is never rounded past the cap); a price you
   // typed is never rounded
   if (isNum(w.raw) && !['', 'you', 'quote', 'owner-set'].includes(w.src)) {
-    w.your_unit = nicePrice(w.raw, w.src === 'cap' ? (S.ws.round === 'off' ? 'off' : 'down') : S.ws.round);
+    w.your_unit = w.src === 'history' && S.ws.round === 'off'
+      ? Math.round((Number(w.raw) + Number.EPSILON) * 100) / 100
+      : nicePrice(w.raw, w.src === 'cap' ? (S.ws.round === 'off' ? 'off' : 'down') : S.ws.round);
   }
   return w;
 }
@@ -2860,7 +2909,9 @@ function priceText(v) {
 // No default price of yours; the model's P50 still prices them, since the low
 // bid includes them, and its price stays a quick pick.
 function engineerInput(l) {
-  if (!l || (l.status !== 'priced' && l.status !== 'unpriced')) return false;
+  if (!l) return false;
+  if (l.pricing_mode === 'engineer' && l.status !== 'owner_set') return true;
+  if (l.status !== 'priced' && l.status !== 'unpriced') return false;
   const lc = String(l.lowconf_class || '');
   if (l.family === 'mobilization' || lc === 'mobilization') return true;
   const u = String(l.unit || '').trim().toUpperCase();
@@ -2868,9 +2919,10 @@ function engineerInput(l) {
 }
 
 function engineerInputLabel(l) {
+  if (l.pricing_mode === 'engineer') return 'Engineer input: new item / no matching item type';
   return (l.family === 'mobilization' || l.lowconf_class === 'mobilization')
-    ? 'engineer input: mobilization, if the job has it'
-    : 'engineer input: depends on the site (creek or river), its size and difficulty';
+    ? 'Engineer input: mobilization, if the job has it'
+    : 'Engineer input: depends on the site (creek or river), its size and difficulty';
 }
 
 // Your SUBTOTAL: your amounts for every line except a contingency, which
@@ -2879,14 +2931,19 @@ function engineerInputLabel(l) {
 // given as a share is that share of it; the model's amount for that line
 // (amount_p50) is the same share of the model's subtotal. worksheet.totals()
 // does the same for the export.
-function wsSubtotal() {
+function wsSubtotal({ excludeMobilization = false } = {}) {
   let s = 0;
+  let priced = false;
   ((S.result || {}).lines || []).forEach(o => {
     if (shareOrContingency(o)) return;
+    // Every mobilization uses the same construction base, including when
+    // there are other mobilizations with manually entered prices.
+    if (excludeMobilization && (o.mobilization_pct || o.family === 'mobilization'
+        || o.lowconf_class === 'mobilization')) return;
     const a = wsAmount(o, wsLine(o));
-    if (a !== null) s += a;
+    if (a !== null) { s += a; priced = true; }
   });
-  return s;
+  return excludeMobilization && !priced ? null : s;
 }
 
 function wsAmount(l, w) {
@@ -2901,22 +2958,33 @@ function wsAmount(l, w) {
 
 function wsRefs(l) { return (S.ws.refs || {})[l.row_id] || null; }
 
-// "needs your judgment": where the model is weak
+// Keep reference evidence separate from the model's item-accuracy history.
 function wsJudgment(l) {
+  if (l.mobilization_pct) {
+    const w = wsLine(l);
+    if (w.src === 'mobilization_pct') return isNum(w.your_unit) ? []
+      : ['enter a unit price or price another construction item'];
+    if (w.src === 'you' && isNum(w.your_unit)) return [];
+  }
   const x = wsRefs(l);
+  const history = worksheetBasis() === 'history';
   const why = [];
+  if (worksheetBasis() === 'history' && S.ws.refs && !availableHistory(historyPrice(l))
+      && !engineerInput(l) && !['owner_set', 'not_covered', 'not_covered_whole'].includes(l.status)) {
+    why.push('no recent bid median');
+  }
   if ((l.status === 'not_covered' || l.status === 'not_covered_whole') && wsAmount(l, wsLine(l)) === null) {
     why.push('not covered');
   }
-  if (l.status === 'unpriced') why.push('not priced');
+  if (l.status === 'unpriced' && !(history && availableHistory(historyPrice(l)))) why.push('not priced');
   if (l.amount_missing) why.push('allowance without an amount');
   if (engineerInput(l)) why.push('engineer input');
   if (l.status === 'priced') {
-    if (x && x.n_refs < 3) why.push(x.n_refs + ' reference' + (x.n_refs === 1 ? '' : 's'));
-    if ((x && x.generic) || ['other', 'needs_review', ''].includes(l.family || '')) why.push('generic match');
+    if (!history && x && x.n_refs < 3) why.push(x.n_refs + ' reference' + (x.n_refs === 1 ? '' : 's'));
+    if ((!history && x && x.generic) || ['other', 'needs_review', ''].includes(l.family || '')) why.push('generic match');
     if (String(l.unit).toUpperCase() === 'LS') why.push('lump sum');
     if (l.lowconf_class) why.push('low confidence');
-    else if (l.accuracy && ['poor', 'none'].includes(l.accuracy.tier)) why.push('weak item accuracy');
+    else if (!history && l.accuracy && ['poor', 'none'].includes(l.accuracy.tier)) why.push('weak item accuracy');
   }
   return why;
 }
@@ -2934,6 +3002,15 @@ function wsPicks(l) {
   const x = wsRefs(l);
   const yr = x && x.to_year ? x.to_year + ' $' : 'bid-year $';
   const out = [];
+  if (l.mobilization_pct) {
+    const w = S.ws.lines[l.row_id];
+    out.push({ v: 'mobilization_pct', price: null, label: w?.src === 'mobilization_pct'
+      ? w.src_label : l.mobilization_pct + '% of other construction items' });
+  }
+  const hp = historyPrice(l);
+  if (availableHistory(hp) && !engineerInput(l)) out.push({ v: 'history', price: hp.unit_price,
+    label: historySource(hp), short: 'Recent bid median · ' + historyRate(hp.unit_price),
+    date: historyDate(hp), history_price: hp });
   const tagOf = pk => pk.owner + ' ' + String(pk.date).slice(0, 4) + ' ' + pk.project;
   // the newest reference worded exactly like this line comes first: the
   // most telling price there is (user's team, 2026-11-21)
@@ -2947,8 +3024,14 @@ function wsPicks(l) {
       short: 'Identical item ' + String(ident.date).slice(0, 7) + ' \u00b7 ' + rate(v),
       note: 'used ' + tagOf(ident) + ' average bid (identical item)' });
   }
-  if (l.unit_price_p50) out.push({ v: 'model', price: modelUnit(l), label: 'Model ' + basisLabel() + ' price ' + rate(modelUnit(l)),
-    short: 'Model ' + basisLabel() + ' \u00b7 ' + rate(modelUnit(l)) });
+  const modelBases = worksheetBasis() === 'history' ? ['p50', 'p70'] : [worksheetBasis()];
+  for (const basis of modelBases) {
+    const price = modelUnit(l, basis);
+    if (!isNum(price)) continue;
+    const label = basis.toUpperCase() + ' model';
+    out.push({ v: 'model_' + basis, price, label: label + ' unit price for this project: ' + historyRate(price),
+      short: label + ' · ' + historyRate(price) });
+  }
   if (x && x.range && isNum(x.range.mean)) out.push({ v: 'ref_mean', price: x.range.mean, label: 'Reference average ('
     + x.n_refs + ', ' + yr + ') ' + rate(x.range.mean), note: 'average bid of ' + x.n_refs + ' reference projects',
     short: 'Ref. average (' + x.n_refs + ') \u00b7 ' + rate(x.range.mean) });
@@ -2994,10 +3077,6 @@ function renderLines(r) { renderWorksheet(r); loadWsRefs(); }
 function renderWorksheet(r) {
   r = r || S.result;
   if (!r) return;
-  // the worksheet's own contingency starts at 10%, or at 0% when the schedule
-  // already carries a contingency allowance (so it is not counted twice),
-  // until the user sets it
-  if (!S.ws.contTouched) S.ws.contingency = contingencyLines(r).length ? 0 : DEFAULT_CONTINGENCY;
   const focus = focusState();
   syncWsMeta(r);
   renderWorksheetRows(r);
@@ -3014,7 +3093,11 @@ function syncWsMeta(r) {
   const p = $('#ws-project');
   if (p) p.placeholder = [i.owner_label, i.work_type_label, i.bid_date].filter(Boolean).join(' ') || 'project name';
   const rs = $('#ws-round');
-  if (rs) rs.value = S.ws.round || 'off';
+  if (rs) {
+    rs.value = S.ws.round || 'off';
+    const off = rs.querySelector('option[value="off"]');
+    if (off) off.textContent = worksheetBasis() === 'history' ? 'Cents only' : 'Off (exact)';
+  }
 }
 
 // Where a line's price came from, for the export's "Unit Cost Source" and
@@ -3022,13 +3105,15 @@ function syncWsMeta(r) {
 function wsSource(l, w) {
   const x = wsRefs(l);
   if (l.status === 'owner_set') return [w.src_label || 'owner-set amount', ''];
-  if (w.src === 'quote') return ['Vendor quote', ''];
-  if (w.src === 'you') return ['Engineer\u2019s price', ''];
+  if (w.src === 'quote') return ['Quote or assumption', ''];
+  if (w.src === 'you') return [w.src_label === 'Takeoff assumption' ? w.src_label : 'Engineer\u2019s price', ''];
+  if (w.src === 'history') return [historySource(w.history_price), historyDate(w.history_price)];
   if (!w.src) return [engineerInput(l) ? 'Engineer input' : '', ''];
   if (w.src === 'model') {
+    if (worksheetBasis() === 'history') return [w.src_label || 'Model ' + modelLabel() + ' price', w.src_date || ''];
     const pk = ((x && x.picks) || []).slice(0, 3).map(p => p.owner + ' ' + String(p.date).slice(0, 4) + ' avg '
       + rate(isNum(p.mean_esc) ? p.mean_esc : p.median_esc));
-    return ['Model ' + basisLabel() + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
+    return ['Model ' + modelLabel() + ' price' + (pk.length ? ' \u00b7 ' + pk.join('; ') : ''),
       (x && x.latest && x.latest.date) || ''];
   }
   return [w.src_label || w.src, w.src_date || ''];
@@ -3079,15 +3164,15 @@ function wsTotals(r) {
   const c = isNum(S.ws.contingency) ? Number(S.ws.contingency) : 0;
   const h = r.headline || {};
   const cont = sub * c / 100;
-  // P50 / P80 leave the not-covered lines out; your OPCC has your amounts
+  // P50 / P70 leave the not-covered lines out; your OPCC has your amounts
   // for them (vendor quotes), so the comparison adds them to the model's
   // side too (worksheet.totals does the same for the export)
   const plus = m => (isNum(m) && m ? Number(m) + nc : m);
   const hc = h.contingency && h.contingency.p50;
   return { sub, missing, own, quotes, nc, c, below, contLines, cont, yours: sub + below + cont,
-    p50: h.p50, p80: h.p80, m50: plus(h.p50), m80: plus(h.p80),
+    p50: h.p50, p70: h.p70, p80: h.p80, m50: plus(h.p50), m70: plus(h.p70), m80: plus(h.p80),
     msub: plus(hc ? hc.subtotal : h.p50), mcont: hc ? hc.contingency : 0,
-    suggest: h.p50 && h.p80 ? 100 * (h.p80 / h.p50 - 1) : null };
+    suggest: h.p50 && h.p70 ? 100 * (h.p70 / h.p50 - 1) : null };
 }
 
 // "Contingency 10%", "Contingency (owner's fixed amount)", "Contingency 10% + $50,000"
@@ -3102,18 +3187,14 @@ function renderWsTotals(r) {
   const host = $('#ws-totals');
   host.innerHTML = '';
   const t = wsTotals(r);
-  const th = $('#th-model');
-  if (th) th.innerHTML = 'Model $/unit<br><span class="dim">' + basisLabel() + '</span>';
-  // P50 or P80: where the prices start (a switch replaces changed prices)
-  const m80 = (r.headline || {}).p80_multiplier;
-  const basis = el('div', { class: 'basis', role: 'group', 'aria-label': 'Prices start from' }, [
-    el('span', { class: 'lab', text: 'Prices from' }),
-    ...['p50', 'p80'].map(b => el('button', { type: 'button', class: 'seg' + (S.ws.basis === b ? ' on' : ''),
-      'aria-pressed': String(S.ws.basis === b), 'data-basis': b,
-      text: b === 'p50' ? 'P50' : 'P80',
-      title: b === 'p50' ? 'The model\u2019s expected low bid, line by line'
-        : 'The model\u2019s recommended OPCC, line by line' + (isNum(m80) ? ' (P50 \u00d7 ' + Number(m80).toFixed(2) + ')' : ''),
-      onclick: () => setBasis(b) }))]);
+  const omitted = (S.leftOut || []).length;
+  const partial = t.missing > 0 || omitted > 0;
+  const basis = el('div', { class: 'basis' }, [
+    el('span', { class: 'lab', text: worksheetBasis() === 'history' ? 'Recent bid median'
+      : isNum(r.headline?.[worksheetBasis()]) ? 'Prices from ' + basisLabel() : 'Model prices unavailable' }),
+    S.ws.refsError && worksheetBasis() === 'history'
+      ? el('span', { class: 'warnnote', text: 'Recent bids could not be loaded; check missing prices.' }) : null,
+  ]);
   const vs = (m) => {
     if (!m) return '\u2014';
     const d = t.yours - m;
@@ -3121,19 +3202,11 @@ function renderWsTotals(r) {
     const sg = d > 0 ? '+' : '\u2212';
     return sg + money(Math.abs(d)) + ' (' + sg + Math.abs(100 * (t.yours / m - 1)).toFixed(1) + '%)';
   };
-  // picked from a list (a saved worksheet's other value is kept in it)
-  const curC = isNum(S.ws.contingency) ? Number(S.ws.contingency) : 0;
-  const cpcts = WS_CONTINGENCY_PCTS.slice();
-  if (!cpcts.includes(curC)) { cpcts.push(curC); cpcts.sort((a, b) => a - b); }
-  const cin = el('select', { class: 'cpct', 'data-fk': 'ws:contingency', 'aria-label': 'Your contingency',
-    title: 'Added to your line amounts; owner-set allowances are left out',
-    onchange: e => { S.ws.contingency = Number(e.target.value); S.ws.contTouched = true; afterInput(renderWsTotalsNow); } },
-    cpcts.map(p => el('option', { value: String(p), text: p ? p + '%' : 'none (0%)', selected: p === curC })));
   const plusNc = t.nc ? ' + not-covered ' : ' ';
   const cl = t.contLines;
   // subtotal + contingency = total, in words
-  const parts = ['subtotal ' + money(t.sub) + (t.own ? ' (incl. owner-set allowances ' + money(t.own) + ')' : '')
-    + (t.quotes ? ' (incl. vendor quotes ' + money(t.quotes) + ')' : '')];
+  const parts = ['Subtotal ' + money(t.sub) + (t.own ? ' (incl. owner-set allowances ' + money(t.own) + ')' : '')
+    + (t.quotes ? ' (incl. not-covered amounts ' + money(t.quotes) + ')' : '')];
   if (cl.length) parts.push(contingencyLabel(r.headline.contingency).toLowerCase() + ' ' + money(t.below));
   // always named, 0% included: changing the percentage changes numbers,
   // never the layout (user, 2026-11-21)
@@ -3141,39 +3214,36 @@ function renderWsTotals(r) {
   host.appendChild(el('div', { class: 'wstot' }, [
     el('div', { class: 'yours' }, [
       basis,
-      el('div', { class: 'lab', text: 'Your OPCC (project total)' }),
+      el('div', { class: 'lab', text: partial ? 'Your OPCC (priced lines only)' : 'Your OPCC (project total)' }),
       el('div', { class: 'big', text: money(t.yours) }),
       el('div', { class: 'dim', text: parts.join(' + ') }),
       t.missing ? el('div', { class: 'warnnote', text: t.missing + ' line' + (t.missing === 1 ? ' has' : 's have')
         + ' no price of yours and ' + (t.missing === 1 ? 'is' : 'are') + ' not in this total.' }) : null,
+      omitted ? el('div', { class: 'warnnote', text: 'Items excluded for missing quantities: ' + omitted + '.' }) : null,
     ]),
     el('div', { class: 'cmp' }, [
-      el('div', {}, [el('span', { class: 'lab', text: 'Expected low bid (P50)' + plusNc }), el('span', { class: 'v', text: money(t.m50) }),
-        el('span', { class: 'dim', text: '  you ' + vs(t.m50) })]),
-      el('div', {}, [el('span', { class: 'lab', text: 'Recommended OPCC (P80)' + plusNc }), el('span', { class: 'v', text: money(t.m80) }),
-        el('span', { class: 'dim', text: '  you ' + vs(t.m80) })]),
-      t.nc ? el('div', { class: 'dim small', text: 'P50 ' + money(t.p50) + ' and P80 ' + money(t.p80)
+      el('div', {}, [el('span', { class: 'lab', text: 'P50' + plusNc }), el('span', { class: 'v', text: money(t.m50) }),
+        el('span', { class: 'dim', text: '  Difference: ' + vs(t.m50) })]),
+      el('div', {}, [el('span', { class: 'lab', text: 'P70' + plusNc }), el('span', { class: 'v', text: money(t.m70) }),
+        el('span', { class: 'dim', text: '  Difference: ' + vs(t.m70) })]),
+      t.nc ? el('div', { class: 'dim small', text: 'P50 ' + money(t.p50) + ' and P70 ' + money(t.p70)
         + ' leave the not-covered lines out; your ' + money(t.nc) + ' for them is added to both here.' }) : null,
-      el('div', { class: 'cont' }, [el('span', { class: 'lab', text: (cl.length ? 'Additional construction contingency '
-        : 'Construction contingency ') }), cin, el('span', { class: 'dim', text: ' of the subtotal' })]),
       contingencyGuide(r, t),
     ]),
   ]));
   // the table's foot: SUBTOTAL, then the contingency below it, then TOTAL
   const foot = $('#result-foot');
   foot.innerHTML = '';
-  const footRow = (cls, label, amt, right) => el('tr', { class: cls }, [
+  const footRow = (cls, label, amt) => el('tr', { class: cls }, [
     el('td', { colspan: 9, class: 'num', text: label }),
     el('td', { class: 'num money p50', text: money(amt) }),
-    el('td', { class: 'dim', text: right || '' })]);
+    el('td', {})]);
   foot.appendChild(footRow('wssub', 'Subtotal' + (t.missing ? ' (' + t.missing + ' line'
-    + (t.missing === 1 ? '' : 's') + ' without a price)' : ''), t.sub,
-    'expected low bid' + plusNc + 'subtotal ' + money(t.msub)));
+    + (t.missing === 1 ? '' : 's') + ' without a price)' : ''), t.sub));
   cl.forEach(l => foot.appendChild(contingencyRow(l)));
   foot.appendChild(footRow('wscont', (cl.length ? 'Additional construction contingency ('
-    : 'Construction contingency (') + t.c + '% of the subtotal)', t.cont, 'yours only: not in P50 / P80'));
-  foot.appendChild(footRow('wstotal', 'Project total (your OPCC)', t.yours,
-    'expected low bid' + plusNc + money(t.m50)));
+    : 'Construction contingency (') + t.c + '% of the subtotal)', t.cont));
+  foot.appendChild(footRow('wstotal', partial ? 'Total for priced lines' : 'Project total (your OPCC)', t.yours));
 }
 
 function renderWsTotalsNow() { renderWsTotals(S.result); }
@@ -3197,63 +3267,58 @@ function underAt(curve, m) {
 
 function contingencyGuide(r, t) {
   const ctx = r.context || {}, curve = ctx.under_curve;
-  const mk = ctx.market === 'txdot' ? 'TxDOT' : 'city / county';
   const mY = t.m50 ? t.yours / t.m50 : null;
-  const m80 = t.p50 && t.p80 ? t.p80 / t.p50 : null;
   const cl = contingencyLines(r);
-  const already = cl.length ? el('div', { class: 'cnow', text: 'Your schedule already carries '
+  const kids = [];
+  if (cl.length) kids.push(el('div', { class: 'cnow', text: 'Your schedule already carries '
     + (cl.length === 1 ? 'a contingency allowance' : cl.length + ' contingency allowances') + ' ('
     + cl.map(l => (l.item_no ? 'item ' + l.item_no + ': ' : '') + (l.amount_from_pct
       ? l.amount_from_pct.pct + '% of the subtotal, ' : '') + money(wsAmount(l, wsLine(l)))).join('; ')
-    + '), below the subtotal, so an additional contingency starts at 0% to avoid counting it twice. '
-    + 'Add one only for something that allowance does not cover, such as design still in progress.' }) : null;
-  const kids = [already, el('div', { text: 'Contingency covers what this estimate cannot see yet: scope that may still '
-    + 'change, unknown site conditions, items left out. It is a percentage of the subtotal, added below '
-    + 'it. P80 already carries a margin for pricing uncertainty, so on a final design '
-    + 'a contingency on top of P80 mostly adds overshoot; while the design is still changing, it covers '
-    + 'what P80 cannot.' })];
-  if (curve && mY) {
-    const uY = underAt(curve, mY), u80 = m80 ? underAt(curve, m80) : null;
-    kids.push(el('div', { class: 'cnow', text: 'Your OPCC is ' + mY.toFixed(2) + ' \u00d7 the expected low '
-      + 'bid. On past ' + mk + ' jobs, a figure this high came in under the low bid about '
-      + pct(uY) + ' of the time' + (u80 !== null ? ' (P80, ' + m80.toFixed(2) + ' \u00d7: about '
-      + pct(u80) + ')' : '') + '.' }));
-    const rows = [['P50', 1.0], ['P50 + 10%', 1.10], ['P50 + 15%', 1.15], ['P50 + 20%', 1.20]];
-    if (m80) rows.push(['P80', m80], ['P80 + 10%', m80 * 1.10]);
-    const fold = el('details', { class: 'fold', open: !!S.cguideOpen }, [
-      el('summary', { text: 'How often each choice came in under the low bid' }),
-      el('table', { class: 'mini ctab' }, [
-        el('thead', {}, el('tr', {}, ['OPCC set at', '\u00d7 P50', 'Under the low bid on past '
-          + mk + ' jobs'].map(x => el('th', { text: x })))),
-        el('tbody', {}, rows.map(([lab, m]) => el('tr', {}, [
-          el('td', { text: lab }), el('td', { class: 'num', text: m.toFixed(2) }),
-          el('td', { class: 'num', text: pct(underAt(curve, m)) })]))),
-      ]),
-      el('div', { class: 'dim small', text: 'Measured forward in time on ' + (ctx.lettings || '?') + ' past '
-        + mk + ' jobs, each priced only from bids made before it.' }),
-    ]);
-    fold.addEventListener('toggle', () => { S.cguideOpen = fold.open; });
-    kids.push(fold);
-  }
+    + '). Add a further contingency only for scope not covered by these allowances.' }));
+  if (!t.missing && !S.leftOut?.length && worksheetBasis() !== 'history' && curve && mY) kids.push(el('div', { text: 'Your OPCC is ' + mY.toFixed(2)
+    + ' \u00d7 ' + (t.nc ? '(P50 + not-covered prices)' : 'P50')
+    + '. At this ratio, ' + pct(underAt(curve, mY)) + ' of past '
+    + (ctx.market === 'txdot' ? 'TxDOT' : 'city / county') + ' jobs exceeded the OPCC.' }));
   return el('div', { class: 'cguide' }, kids);
 }
 function renderWsNow() { renderWorksheet(S.result); renderNcReminders(); }
 
-async function loadWsRefs(tries) {
+async function loadWsRefs() {
   const req = S.resultReq;
   if (!req || S.ws.refsReq === req) return;
-  try {
-    const x = await postJSON('/api/worksheet/refs', { request: req });
-    if (S.resultReq !== req) return;
-    S.ws.refs = {};
-    (x.lines || []).forEach(v => { S.ws.refs[v.row_id] = v; });
-    S.ws.refsReq = req;
-    renderWorksheet(S.result);
-    // the takeoff grid's unit hints now carry the converted price
-    if ((x.lines || []).some(v => v.unit_hint)) renderGrid();
-  } catch (e) {
-    if (e.status === 503 && (tries || 0) < 20) { setTimeout(() => loadWsRefs((tries || 0) + 1), 1500); return; }
-    toast('Reference ranges could not be loaded: ' + e.message, 'err');
+  if (S.ws.refsPendingReq === req && S.ws.refsPromise) return S.ws.refsPromise;
+  S.ws.refsPendingReq = req; S.ws.refsLoading = true; S.ws.refsError = '';
+  const pending = (async () => {
+    for (let tries = 0; tries <= 20; tries++) {
+      if (S.resultReq !== req) return;
+      try {
+        const x = await postJSON('/api/worksheet/refs', { request: req });
+        if (S.resultReq !== req) return;
+        S.ws.refs = {};
+        (x.lines || []).forEach(v => { S.ws.refs[v.row_id] = v; });
+        S.ws.refsReq = req; S.ws.refsLoading = false;
+        renderWorksheet(S.result);
+        if ((x.lines || []).some(v => v.unit_hint)) renderGrid();
+        return;
+      } catch (e) {
+        if (S.resultReq !== req) return;
+        if (e.status === 503 && tries < 20) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          continue;
+        }
+        S.ws.refsError = String(e.message || e); S.ws.refsLoading = false;
+        renderWorksheet(S.result);
+        toast('Recent bids could not be loaded. Enter missing prices or re-estimate.', 'err');
+        return;
+      }
+    }
+  })();
+  S.ws.refsPromise = pending;
+  try { await pending; }
+  finally {
+    if (S.ws.refsPendingReq === req) {
+      S.ws.refsLoading = false; S.ws.refsPendingReq = null; S.ws.refsPromise = null;
+    }
   }
 }
 
@@ -3265,7 +3330,7 @@ function wsDoc() {
     request: S.resultReq,
     worksheet: { contingency_pct: S.ws.contingency, project_name: S.ws.name || '',
       prepared_by: S.ws.prepared_by || '', project_no: S.ws.project_no || '', round: S.ws.round || 'off',
-      basis: S.ws.basis || 'p80', basis_multiplier: wsMult(),
+      basis: worksheetBasis(), basis_multiplier: wsMult(),
       // the user's own date for the OPCC (the server's clock is UTC)
       today: (d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-'
         + String(d.getDate()).padStart(2, '0'))(new Date()),
@@ -3274,15 +3339,23 @@ function wsDoc() {
         const so = wsSource(l, w);
         return { row_id: l.row_id, your_unit: w.your_unit, your_amount: wsAmount(l, w), src: w.src,
           src_label: w.src_label, note: w.note, judgment: wsJudgment(l), raw: w.raw,
-          src_date: w.src_date || '', source: so[0], source_date: so[1] };
+          src_date: w.src_date || '', source: so[0], source_date: so[1],
+          history_price: w.src === 'history' ? w.history_price || null : null };
       }) },
     totals: { subtotal: t.sub, contingency_pct: t.c, your_opcc: t.yours, missing: t.missing },
-    model: { p50: t.p50, p80: t.p80 },
+    model: { p50: t.p50, p70: t.p70, p80: t.p80 },
   };
 }
 
 async function wsExport(kind) {
   if (!S.result) return;
+  const req = S.resultReq;
+  if (worksheetBasis() === 'history' && S.ws.refsReq !== req) await loadWsRefs();
+  if (S.resultReq !== req) { toast('The estimate changed; export it again when the recent bids have loaded.', 'err'); return; }
+  if (worksheetBasis() === 'history' && S.ws.refsError && (S.result.lines || []).some(l => {
+    const w = wsLine(l);
+    return !engineerInput(l) && (!w.src || w.src === 'history') && !isNum(wsAmount(l, w));
+  })) { toast('Recent bids could not be loaded. Fill the missing prices before exporting.', 'err'); return; }
   const d = wsDoc();
   const r = await fetch('/api/worksheet/export/' + kind, { method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -3301,7 +3374,7 @@ function saveBlob(blob, name) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-// "Click a line to see the past bids behind its price": shown with each
+// The hint about opening a line is shown with each
 // estimate until dismissed; the dismissal is remembered in this browser
 // (storage may be blocked: then it is remembered for this page only).
 const HINT_KEY = 'bid-estimator-hint-rows-dismissed';
@@ -3373,6 +3446,9 @@ function contingencyRow(l) {
   tr.appendChild(el('td', { class: 'dim nowrap', text: l.item_no || '' }));
   tr.appendChild(el('td', { class: 'desccell' }, [
     el('span', { class: 'ldesc', text: l.description }),
+    l.bid_form_unit ? el('div', { class: 'dim small',
+      text: 'Bid form: ' + qtyFmt(l.bid_form_quantity) + ' × ' + l.bid_form_unit
+        + ' = ' + qtyFmt(l.quantity) + ' LF. Worksheet prices are per LF.' }) : null,
     el('div', { class: 'dim small', text: what + ' \u00b7 ' + (sh ? sh.pct + '% of the subtotal'
       : 'the owner\u2019s fixed amount') }),
   ]));
@@ -3387,7 +3463,7 @@ function contingencyRow(l) {
   tr.appendChild(el('td', {}));                    // Reference
   tr.appendChild(el('td', { class: 'num money p50', text: amt === null ? '\u2014' : money(amt) }));
   tr.appendChild(el('td', {}, el('input', { class: 'cellinput note', type: 'text', value: w.note || '',
-    placeholder: 'note', 'data-fk': focusKey('ws', l.row_id, 'note'),
+    placeholder: 'Note', 'data-fk': focusKey('ws', l.row_id, 'note'),
     onchange: e => { w.note = e.target.value; } })));
   return tr;
 }
@@ -3401,12 +3477,12 @@ function resultRow(l, judg, isOpen) {
     + (l.amount_missing ? ' st-amount-missing' : '') + (judg.length ? ' judgrow' : ''),
     tabindex: '0', 'aria-expanded': String(open0), 'aria-controls': 'detail-' + l.row_id,
     'data-fk': focusKey('ws', l.row_id, 'row'),
-    title: 'Click to show or hide the past bids behind this price \u00b7 drag to move the line' });
+    title: 'Open earlier bids \u00b7 drag to move the line' });
   const toggle = () => {
     const d = $('tr[data-detail="' + CSS.escape(l.row_id) + '"]');
     if (!d) return;
     const open = d.style.display === 'none';
-    d.style.display = open ? 'table-row' : 'none';
+    d.style.display = open ? '' : 'none';
     S.ws.open[l.row_id] = open;
     tr.setAttribute('aria-expanded', String(open));
     chev.textContent = open ? '▾' : '▸';
@@ -3427,37 +3503,44 @@ function resultRow(l, judg, isOpen) {
   // hover); the judgment badge does not say it again
   const ncBadge = (l.status === 'not_covered' || l.status === 'not_covered_whole') && l.coverage_class;
   const shown = ncBadge ? judg.filter(j => j !== 'not covered') : judg;
-  if (shown.length) tags.push(el('span', { class: 'badge judg', title: 'The model is weak here: ' + judg.join('; '),
-    text: 'needs your judgment: ' + shown.join(', ') }));
-  if (l.status === 'owner_set') tags.push(el('span', { class: 'badge allow', text: 'owner-set' }));
+  if (shown.length) tags.push(el('span', { class: 'badge judg', title: 'Review this price: ' + judg.join('; '),
+    text: 'Needs your judgment: ' + shown.join(', ') }));
+  if (l.status === 'owner_set') tags.push(el('span', { class: 'badge allow', text: 'Owner-set' }));
   if (ncBadge) {
     const has = ncNumber(l) !== null;
     tags.push(hintPop(el('span', { class: 'badge ' + (has ? 'info' : 'unc'),
-      text: has ? 'not covered \u00b7 your number in' : 'not covered: needs a quote' }),
+      text: has ? 'Not covered \u00b7 your number in' : 'Not covered: amount required' }),
       () => ncHintBox(l.nc_hint, l.coverage_label)));
   }
   tr.appendChild(el('td', { class: 'dim nowrap' }, [chev, document.createTextNode(l.item_no || '')]));
   tr.appendChild(el('td', { class: 'desccell' }, [
     el('span', { class: 'ldesc', text: l.description }),
-    el('div', { class: 'dim small', text: l.family_label + (l.size_bucket ? ' · ' + l.size_bucket : '')
-      + (l.basis ? ' · ' + l.basis : '') }),
+    l.bid_form_unit ? el('div', { class: 'dim small',
+      text: 'Bid form: ' + qtyFmt(l.bid_form_quantity) + ' × ' + l.bid_form_unit
+        + ' = ' + qtyFmt(l.quantity) + ' LF. Worksheet prices are per LF.' }) : null,
+    el('div', { class: 'dim small', text: w.src === 'mobilization_pct'
+      ? 'Calculated before construction contingency.'
+      : l.pricing_mode === 'engineer'
+      ? 'New item / Other · Enter your unit price; the model price is a generic reference only.'
+      : l.family_label + (l.size_bucket ? ' · ' + l.size_bucket : '')
+        + (worksheetBasis() === 'history' ? (historySummary(historyPrice(l)) ? ' · ' + historySummary(historyPrice(l)) : '')
+          : l.basis ? ' · ' + l.basis : '') }),
     tags.length ? el('span', { class: 'tags' }, tags) : null,
     // reference only: a price converted from another unit, a printed cap
-    (wsRefs(l) || {}).unit_hint ? el('div', { class: 'unithint' }, [el('span', { class: 'badge unith', text: 'unit: few bids' }),
+    (wsRefs(l) || {}).unit_hint ? el('div', { class: 'unithint' }, [el('span', { class: 'badge unith', text: 'Unit: few bids' }),
       document.createTextNode(' ' + wsRefs(l).unit_hint.text)]) : null,
-    l.printed_cap ? el('div', { class: 'unithint' }, [el('span', { class: 'badge unith', text: 'printed cap' }),
+    l.printed_cap ? el('div', { class: 'unithint' }, [el('span', { class: 'badge unith', text: 'Printed cap' }),
       document.createTextNode(' ' + capText(l))]) : null]));
   tr.appendChild(el('td', { class: 'num money', text: qtyFmt(l.quantity) }));
   tr.appendChild(el('td', { text: l.unit }));
-  tr.appendChild(el('td', { class: 'num money', text: l.unit_price_p50 ? rate(modelUnit(l))
-    : l.status === 'owner_set' ? 'owner-set' : '—' }));
-  const x = wsRefs(l);
-  tr.appendChild(el('td', { class: 'num money', title: x && x.range ? 'Median-bidder unit prices of '
-      + x.n_refs + ' reference project(s), escalated to ' + x.to_year + ' dollars' : '' },
-    !S.ws.refs ? el('span', { class: 'dim', text: '…' }) : (x && x.range ? [
-      el('div', { text: rate(x.range.low) + ' – ' + rate(x.range.high) }),
-      el('div', { class: 'dim', text: 'median ' + rate(x.range.median) + ' · ' + x.n_refs + ' ref' + (x.n_refs === 1 ? '' : 's') }),
-    ] : el('span', { class: 'dim', text: x && x.special ? '—' : 'none' }))));
+  const rates = [['history', 'Recent median', recentUnit(l)],
+    ['p50', 'P50 model', modelUnit(l, 'p50')], ['p70', 'P70 model', modelUnit(l, 'p70')]];
+  tr.appendChild(el('td', { class: 'unit-comparison' }, el('div', { class: 'rate-list' },
+    rates.map(([basis, label, price]) => el('div', { 'data-rate': basis }, [
+      el('span', { class: 'comparison-label', text: label }),
+      el('span', { class: 'comparison-value', text: historyRate(price) }),
+    ])))));
+  tr.appendChild(referenceRange(l));
   tr.appendChild(el('td', {}, accBadge(l.accuracy)));
   // your unit price
   // a not-covered line's price is its one number, the quote (setNcQuote):
@@ -3468,67 +3551,133 @@ function resultRow(l, judg, isOpen) {
   const locked = l.status === 'owner_set';
   const inp = el('input', { class: 'cellinput num yourp' + (isNum(w.your_unit) || isNum(ncUnit) || locked ? '' : ' flag'), type: 'text',
     value: locked ? '' : ncl ? (isNum(ncUnit) ? priceText(ncUnit) : '') : priceText(w.your_unit),
-    placeholder: locked ? 'owner-set' : ncl ? 'quote $/unit'
-      : (engineerInput(l) ? 'engineer input' : 'your $/unit'),
-    title: ncl ? 'Not covered: the same number as the vendor quote under Project details and the '
-      + 'line\u2019s amount in the takeoff (per unit here)' : null,
+    placeholder: locked ? 'Owner-set' : l.pricing_mode === 'engineer' ? 'Engineer input' : ncl ? 'Quote $/unit'
+      : (engineerInput(l) ? 'Engineer input' : 'Your $/unit'),
+    title: l.mobilization_pct ? 'Enter your own price or clear this field to use the percentage from Pricing inputs.'
+      : w.assumed_total > 0 ? 'Enter your own price or clear this field to use the total from Pricing inputs.'
+      : ncl ? 'Not covered: this unit price is the line total in Pricing inputs divided by the quantity.' : null,
     disabled: locked, 'data-fk': focusKey('ws', l.row_id, 'price'), 'data-wsrow': l.row_id,
     onchange: e => {
       const v = parseNum(e.target.value);
+      if (e.target.value.trim() && v === null) {
+        e.target.value = priceText(ncl ? ncUnit : w.your_unit);
+        toast('Enter a valid unit price, such as 44.50; the previous price is kept.', 'err', 9000);
+        return;
+      }
       if (ncl) { setNcQuote(l.row_id, isNum(v) ? v * qn : null); return; }
       w.your_unit = isNum(v) ? v : null;
-      w.raw = null; w.src_date = '';
+      w.raw = null; w.src_date = ''; w.your_amount = null;
+      w.pickedHistory = false;
       w.src = isNum(v) ? 'you' : '';
       w.src_label = isNum(v) ? 'your price' : '';
       afterInput(renderWsNow);
     } });
-  // the Reference column (user, 2026-11-21): where this price comes from,
-  // set to the default (the model's price at the chosen level), changed
-  // here; the price follows and flashes once
+  // The current model follows the Estimate selection. A historical pick
+  // is an override for this line.
   const picks = wsPicks(l);
-  const cur = picks.find(p => p.v === w.src) || null;
+  const currentSource = w.src === 'model' ? 'model_' + modelBasis() : w.src;
+  const pinned = w.pickedHistory || (w.src || '').startsWith('model_');
+  const cur = picks.find(p => p.v === currentSource && (w.src === 'model' || w.src === 'mobilization_pct'
+    || (p.price === w.raw && (!w.src_date || p.date === w.src_date)
+      && (!w.src_label || p.label === w.src_label)))) || null;
+  const sourceLabel = w.src === 'you' ? (w.src_label === 'Takeoff assumption' ? w.src_label : 'Your price') : pinned && isNum(w.raw)
+    ? (w.src === 'history' ? 'Recent bid median' : w.src.slice(6).toUpperCase() + ' model') + ' · ' + historyRate(w.raw)
+    : w.src && w.src !== 'history' ? w.src_label || 'Selected reference'
+      : engineerInput(l) ? 'Engineer input' : worksheetBasis() === 'history' ? 'Enter your price' : 'Choose a reference';
   let ref;
-  if (locked) ref = el('span', { class: 'dim', text: 'owner-set' });
-  else if (ncl) ref = el('span', { class: 'dim', text: l.quote > 0 ? 'vendor quote' : '\u2014' });
-  else if (!picks.length) ref = el('span', { class: 'dim', text: w.src === 'you' ? 'your price' : '\u2014' });
+  if (locked) ref = el('span', { class: 'dim', text: 'Owner-set' });
+  else if (ncl) ref = el('span', { class: 'dim', text: l.quote > 0 ? 'Quote or assumption' : '\u2014' });
+  else if (!picks.length) ref = el('span', { class: 'dim', text: sourceLabel });
   else {
     const lead = cur ? [] : [el('option', { value: '', selected: true,
-      text: w.src === 'you' ? 'your price' : engineerInput(l) ? 'engineer input' : 'choose\u2026' })];
-    ref = el('select', { class: 'pick', title: cur ? cur.label : 'Where this price comes from: pick a reference',
+      text: sourceLabel })];
+    const select = el('select', { class: 'pick', title: cur ? cur.label : 'Where this price comes from: pick a reference',
       'aria-label': 'Reference for this price', 'data-fk': focusKey('ws', l.row_id, 'pick'),
       onchange: e => {
         const pk = picks.find(p => p.v === e.target.value);
         if (!pk) return;
         // the picked price, rounded per the worksheet's setting (wsLine)
         w.raw = pk.price;
-        w.src = pk.v === 'model' ? 'model' : pk.v;
+        w.src = pk.v.startsWith('model_') && worksheetBasis() !== 'history' ? 'model' : pk.v;
+        w.pickedHistory = pk.v === 'history';
         w.src_label = pk.label;
         w.src_date = pk.date || '';
+        w.history_price = pk.v === 'history' ? pk.history_price : null;
         S.ws.flash = l.row_id;
         if (pk.note && !w.note) w.note = pk.note;
         afterInput(renderWsNow);
       } }, lead.concat(picks.map(p => el('option', { value: p.v, text: p.short || p.label, title: p.label,
         selected: !!cur && p.v === cur.v }))));
+    ref = el('div', { class: 'reference-choice' }, [
+      el('div', { class: 'selected-source', text: cur ? cur.short || cur.label : lead[0].textContent }), select,
+    ]);
   }
   if (S.ws.flash === l.row_id) { inp.classList.add('flash'); S.ws.flash = null; }
   // a price rounded from its source says so; an engineer-input line says what it needs
-  const rounded = cur && w.src !== 'model' && isNum(w.raw) && isNum(w.your_unit) && Math.abs(w.your_unit - w.raw) > 0.004;
-  const sub = rounded ? 'rounded ' + (S.ws.round === 'nearest' ? '' : S.ws.round === 'down' || w.src === 'cap' ? 'down ' : 'up ')
+  const cents = w.src === 'history' && S.ws.round === 'off' && isNum(w.raw) && isNum(w.your_unit)
+    && Math.abs(w.your_unit - w.raw) > 1e-9;
+  const rounded = cur && isNum(w.raw) && isNum(w.your_unit) && Math.abs(w.your_unit - w.raw) > 0.004;
+  const sub = cents ? 'Rounded to cents' : rounded ? 'Rounded ' + (S.ws.round === 'nearest' ? '' : S.ws.round === 'down' || w.src === 'cap' ? 'down ' : 'up ')
       + 'from ' + rate(w.raw)
-    : (!w.src && w.src_label ? w.src_label : '');
+    : ((!w.src || w.src === 'history') && w.src_label && !isNum(w.your_unit) ? w.src_label : '');
   tr.appendChild(el('td', {}, [el('div', { class: 'yourcell' }, [inp]),
     sub ? el('div', { class: 'dim small', text: sub }) : null]));
   tr.appendChild(el('td', { class: 'refcell' }, ref));
   const amt = wsAmount(l, w);
   tr.appendChild(el('td', { class: 'num money p50', text: amt === null ? '—' : money(amt) }));
   tr.appendChild(el('td', {}, el('input', { class: 'cellinput note', type: 'text', value: w.note || '',
-    placeholder: 'note', 'data-fk': focusKey('ws', l.row_id, 'note'),
+    placeholder: 'Note', 'data-fk': focusKey('ws', l.row_id, 'note'),
     onchange: e => { w.note = e.target.value; } })));
+  const labels = ['Item', '', 'Quantity', 'Unit', 'Unit price comparison', 'Recent bid range', 'Model accuracy',
+    'Your $/unit', 'Reference', 'Your amount', 'Note'];
+  labels.forEach((label, index) => { if (label) tr.cells[index].dataset.label = label; });
+  inp.setAttribute('aria-label', 'Your $/unit');
+  tr.querySelector('input.note').setAttribute('aria-label', 'Note');
   return tr;
+}
+
+function historyEvidence(l) {
+  const hp = historyPrice(l);
+  const title = 'Recent bid median';
+  if (!hp) return el('div', { class: 'history-evidence' }, [
+    el('h5', { text: title }), el('p', { class: 'history-summary', text: historyReason(l) }),
+  ]);
+  const refs = hp.references || [];
+  const unit = l.unit ? '/' + l.unit : '';
+  const adjustedLabel = hp.target_year ? 'Median in ' + hp.target_year + ' dollars' : 'Adjusted median';
+  const summary = availableHistory(hp)
+    ? 'Adjusted project medians, lowest to highest: '
+      + refs.map(r => r.adjusted_median).sort((a, b) => a - b).map(v => historyRate(v)).join(', ')
+      + '. The middle price is ' + historyRate(hp.unit_price) + unit + '.'
+    : hp.reason || historyReason(l);
+  return el('div', { class: 'history-evidence' }, [
+    el('h5', { text: title }),
+    el('p', { class: 'history-summary', text: summary }),
+    refs.length ? el('div', { class: 'history-projects' }, refs.map(r => {
+      const perUnit = r.unit ? '/' + r.unit : unit;
+      const prices = [
+        ['Median at bid date', historyRate(r.median_unit) + perUnit],
+        ['Price adjustment', isNum(r.escalation) ? '×' + Number(r.escalation).toLocaleString('en-US', { maximumFractionDigits: 4 }) : 'Unavailable'],
+        [adjustedLabel, isNum(r.adjusted_median) ? historyRate(r.adjusted_median) + perUnit : 'Unavailable'],
+      ];
+      return el('div', { class: 'history-project' }, [
+        el('strong', { text: r.project || r.owner || 'Public project' }),
+        el('div', { class: 'dim', text: [r.owner, r.date ? 'Bid ' + r.date : ''].filter(Boolean).join(' · ') }),
+        el('div', { text: [r.item_no ? 'Item ' + r.item_no : '', r.item,
+          isNum(r.quantity) ? qtyFmt(r.quantity) + ' ' + (r.unit || l.unit || '') : '',
+          isNum(r.n_bids) ? r.n_bids + ' bidders' : ''].filter(Boolean).join(' · ') }),
+        el('dl', { class: 'history-prices' }, prices.flatMap(([name, value]) =>
+          [el('dt', { text: name }), el('dd', { text: value })])),
+        r.index_evidence && !isNum(r.adjusted_median) ? el('div', { class: 'dim', text: r.index_evidence.reason || '' }) : null,
+        srcLinks(r.source),
+      ]);
+    })) : null,
+  ]);
 }
 
 function lineDetail(l) {
   const ev = l.evidence || {};
+  const hp = historyPrice(l);
   const kv = [
     ['Item type', (l.family_label || l.family) + ' \u00b7 ' + l.unit + (l.size_bucket ? ' \u00b7 ' + l.size_bucket : '')
       + (l.family_overridden ? ' (chosen by you)' : '')],
@@ -3539,14 +3688,28 @@ function lineDetail(l) {
         ? 'a catch-all group' : 'thin') : '')],
   ];
   if (l.fixed_amount) kv.push(['Owner-set amount', money(l.fixed_amount)]);
-  if (l.quote) kv.push(['Vendor quote', money(l.quote) + ' (not in the expected low bid or the OPCC)']);
+  if (l.quote) kv.push(['Quote or assumption', money(l.quote) + ' (included in your worksheet total)']);
   const refsHost = el('div', { class: 'refs', 'data-refs': l.row_id },
     el('span', { class: 'dim', html: '<span class="spinner"></span> loading the references…' }));
   return el('div', { class: 'detailbox' }, [
-    el('h5', { text: 'References behind this price' }),
+    historyEvidence(l),
+    el('h5', { text: 'Historical bids behind model P50' }),
     refsHost,
     el('details', { class: 'fold', style: 'margin-top:8px' }, [
-      el('summary', { text: 'How this was calculated' }),
+      el('summary', { text: 'Matching and price-adjustment details' }),
+      ...(hp && hp.references || []).map(r => {
+        const ix = r.index_evidence || {};
+        const notes = [ix.reason, ...(ix.notes || []), ...(r.match_basis || [])].filter(Boolean);
+        const unit = r.unit || l.unit;
+        return el('div', { class: 'deriv' }, [
+          el('strong', { text: r.project || r.date || 'Recent project' }),
+          isNum(r.median_unit) && isNum(r.escalation) && isNum(r.adjusted_median)
+            ? el('div', { text: historyRate(r.median_unit, true) + '/' + unit + ' × '
+              + Number(r.escalation).toLocaleString('en-US', { maximumFractionDigits: 8 }) + ' ≈ '
+              + historyRate(r.adjusted_median, true) + '/' + unit }) : null,
+          notes.length ? el('span', { text: notes.join(' ') }) : null,
+        ]);
+      }),
       el('div', { class: 'detailcols', style: 'margin-top:6px' }, [
         el('dl', { class: 'kv' }, kv.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
         el('div', {}, [
@@ -3606,7 +3769,7 @@ function srcLinks(src) {
     kids.push(el('a', { class: 'srclink', href: url, target: '_blank', rel: 'noopener noreferrer',
       title: url, text: 'Source page: ' + (src.host || 'public page') + (src.kind ? ' — ' + src.kind : '') }));
   } else {
-    kids.push(el('span', { class: 'dim', text: 'no public link recorded' }));
+    kids.push(el('span', { class: 'dim', text: 'No public link recorded' }));
   }
   const mirror = safeGithub(src.mirror_url);
   if (mirror) {
@@ -3661,6 +3824,8 @@ function bidTabView(v, marks, opts) {
     el('span', { class: 'dim', text: v.note || '' }),
   ]);
   box.appendChild(tools);
+  box.appendChild(el('p', { class: 'muted-note',
+    text: 'Each bidder column shows the unit price above the line amount. The column heading gives the whole-project bid.' }));
   const wrap = el('div', { class: 'btwrap' });
   box.appendChild(wrap);
   function paint() {
@@ -3681,8 +3846,9 @@ function bidTabView(v, marks, opts) {
       (ms || []).forEach(m => desc.appendChild(el('div', { class: 'btmatch' }, [
         el('span', { class: 'mk', text: '\u2194 your ' + (m.ours.item_no ? m.ours.item_no + ' ' : '')
           + (m.ours.description || '') }),
-        el('span', { class: 'nums', text: ['their low ' + rate(m.nums.low), 'their median ' + rate(m.nums.median),
-          'ours ' + rate(m.nums.p50)].join(' \u00b7 ') + (m.nums.unit ? ' /' + m.nums.unit : '') }),
+        el('span', { class: 'nums', text: ['Historical low bidder ' + historyRate(m.nums.low) + '/' + ln.unit,
+          'Historical median ' + historyRate(m.nums.median) + '/' + ln.unit,
+          'Your model P50 ' + historyRate(m.nums.p50) + '/' + m.nums.unit].join(' \u00b7 ') }),
       ])));
       const tds = [
         el('td', { class: 'btmk', text: ms ? '\u25b6' : '' }),
@@ -3786,14 +3952,14 @@ function projLink(text, onclick, title) {
 const REF_COLS = [
   ['date', 'Bid date', x => x.date],
   ['project', 'Project', null],
-  ['bidders', 'Bidders', null],
-  ['low_total', 'Project low bid', null],
-  ['item', 'Item as written', null],
-  ['quantity', 'Qty', x => x.quantity || 0],
+  ['bidders', 'Project bidders', null],
+  ['low_total', 'Project low bid (total)', null],
+  ['item', 'Matched item', null],
+  ['quantity', 'Matched quantity', x => x.quantity || 0],
   ['mean_unit', 'Average bid $/unit', x => x.mean_unit || 0],
   ['median_unit', 'Median bid $/unit', x => x.median_unit],
-  ['low_unit', 'Low bid $/unit', null],
-  ['range', 'Bids range', null],
+  ['low_unit', 'Project low bidder’s $/unit', null],
+  ['range', 'Lowest–highest $/unit', null],
 ];
 
 function referencesView(r) {
@@ -3805,26 +3971,23 @@ function referencesView(r) {
   }
   const rep = r.reproduced || {};
   const cell = r.cell || {};
-  // rounds 22-29: a line priced from the same item (or a closely similar one), maybe blended
+  // rounds 22-29 (local): a line priced from the same item (or a closely similar one), maybe blended
   const blended = r.kind === 'close' && /blended \(in log terms\)/.test(r.derivation || '');
   const what = r.kind === 'close'
     ? (String(r.tier || '').startsWith('same item') ? 'the same item' : 'a closely similar item')
     : ({ tok: 'similarly worded items', band: 'this kind of item at this size and quantity',
       fam: 'this kind of item' }[r.kind] || 'this kind of item');
-  box.appendChild(el('div', { class: 'deriv', text: 'Our price ' + rate(r.p50_unit_price) + '/' + r.unit
-    + ' (in the expected low bid) starts from the median bid on ' + (cell.lettings || '?')
-    + ' earlier public project' + (cell.lettings === 1 ? '' : 's') + ' with ' + what
-    + (cell.years ? ' (' + cell.years + ')' : '') + ': ' + rate(r.market_unit_price) + '/' + r.unit
-    + (r.to_year ? ' in ' + r.to_year + ' dollars' : '')
+  box.appendChild(el('div', { class: 'deriv', text: 'For ' + what + ', the model uses price records from '
+    + (cell.lettings || '?') + ' public project' + (cell.lettings === 1 ? '' : 's')
+    + (cell.years ? ' (' + cell.years + ')' : '') + '. The market rate is ' + historyRate(r.market_unit_price)
+    + '/' + r.unit + (r.to_year ? ' in ' + r.to_year + ' dollars' : '')
     + (blended ? ', blended with the usual price because few projects bid it' : '')
-    + ', then less the competition discount.' }));
+    + (isNum(r.p50_unit_price) ? '. The project model assigns ' + historyRate(r.p50_unit_price) + '/' + r.unit + ' to this item at P50.' : '.') }));
   if (r.warning) box.appendChild(notice('caution', null, r.warning));
-  box.appendChild(el('div', { class: 'muted-note repro ' + (rep.price_match && rep.rows_match ? 'ok' : 'bad'),
-    text: (rep.price_match && rep.rows_match)
-      ? '\u2713 Checked: these projects give exactly this price.'
-      : '! These projects do not give exactly this price \u2014 see how it was calculated.' }));
+  if (!rep.price_match || !rep.rows_match) box.appendChild(notice('caution', null,
+    'The source records do not fully reproduce the model rate. Check the calculation below.'));
   box.appendChild(el('details', { class: 'fold howcalc' }, [
-    el('summary', { text: 'How this was calculated' }),
+    el('summary', { text: 'Model price calculation' }),
     el('div', { class: 'howbody' }, [
       el('div', { text: r.derivation }),
       el('div', { style: 'margin-top:4px', text: (rep.price_match && rep.rows_match)
@@ -3868,12 +4031,12 @@ function referencesView(r) {
         state.sort = k;
         paint();
       } : null,
-    })).concat([el('th', {})]));
+    })).concat([el('th', { text: 'Item quotes' })]));
     const body = el('tbody', {});
     rows().forEach(x => {
       const bidsRow = el('tr', { class: 'bidsrow', style: 'display:none' },
         el('td', { colspan: REF_COLS.length + 1 }, bidsTable(x)));
-      body.appendChild(el('tr', {}, [
+      const projectRow = el('tr', {}, [
         el('td', { class: 'nowrap', text: x.date }),
         el('td', { title: x.title || '' }, [
           el('div', {}, projLink(x.project, () => openBidTab(x.key, x.project, refMarks(r, x)))),
@@ -3883,37 +4046,31 @@ function referencesView(r) {
         el('td', { class: 'num', text: x.bidders || '—' }),
         el('td', { class: 'num', text: money(x.low_total) }),
         el('td', { text: x.item }),
-        el('td', { class: 'num', text: qtyFmt(x.quantity) }),
+        el('td', { class: 'num', text: isNum(x.quantity) ? qtyFmt(x.quantity) + ' ' + r.unit : '—' }),
         // the average bid: what an OPCC's unit-cost source usually quotes
-        el('td', { class: 'num' }, [
-          el('div', { text: rate(x.mean_unit) }),
-          x.escalated_mean ? el('div', { class: 'dim', text: '≈ ' + rate(x.escalated_mean)
-            + ' in ' + r.to_year + ' $' }) : null,
-        ]),
-        el('td', { class: 'num' }, [
-          el('div', { class: 'strong', text: rate(x.median_unit) }),
-          x.escalated_unit ? el('div', { class: 'dim', text: '≈ ' + rate(x.escalated_unit)
-            + ' in ' + r.to_year + ' $' }) : null,
-        ]),
-        el('td', { class: 'num', text: rate(x.low_unit) }),
-        el('td', { class: 'num nowrap', text: rate(x.min_unit) + ' – ' + rate(x.max_unit) }),
+        el('td', { class: 'num', text: historyRate(x.mean_unit) }),
+        el('td', { class: 'num' }, el('div', { class: 'strong', text: historyRate(x.median_unit) })),
+        el('td', { class: 'num', text: historyRate(x.low_unit) }),
+        el('td', { class: 'num', text: historyRate(x.min_unit) + ' – ' + historyRate(x.max_unit) }),
         el('td', {}, el('button', { class: 'btn ghost sm', text: x.n_bids + ' bids',
           title: 'Every bid on this item in that letting',
           onclick: () => { bidsRow.style.display = bidsRow.style.display === 'none' ? 'table-row' : 'none'; } })),
-      ]));
+      ]);
+      for (let i = 0; i < REF_COLS.length; i++) projectRow.cells[i].dataset.label = REF_COLS[i][1];
+      body.appendChild(projectRow);
       body.appendChild(bidsRow);
     });
-    tableHost.appendChild(el('table', { class: 'mini reftable' }, [el('thead', {}, head), body]));
-    more.textContent = state.all ? 'show the top ' + (r.top || 3) + ' only'
-      : '… show all ' + all.length + ' reference' + (all.length === 1 ? '' : 's');
+    tableHost.appendChild(el('table', { class: 'mini reftable' + (state.all ? '' : ' ref-overview'),
+      'aria-label': 'Historical unit bids by project' }, [el('thead', {}, head), body]));
+    more.textContent = state.all ? 'Show the top ' + (r.top || 3)
+      : 'Show all ' + all.length + ' reference' + (all.length === 1 ? '' : 's');
     more.hidden = all.length <= (r.top || 3);
   }
   more.addEventListener('click', () => { state.all = !state.all; if (!state.all) state.sort = null; paint(); });
   box.appendChild(el('div', { class: 'muted-note', style: 'margin:6px 0 3px', text:
-    (all.length > (r.top || 3) ? 'The ' + (r.top || 3) + ' most relevant of ' + all.length
-      : 'All ' + all.length) + ' earlier public project' + (all.length === 1 ? '' : 's')
-    + ' bid before ' + r.bid_date + ' (most recent, most alike in wording and quantity, and the same '
-    + 'owner first). The estimator uses their median bid.' }));
+    'Each row summarizes matching quotes from one project bid before ' + r.bid_date
+    + '. Unit prices are dollars per ' + r.unit + ' at the time of bidding.'
+    + (all.length > (r.top || 3) ? ' The first ' + (r.top || 3) + ' projects are ranked by relevance.' : '') }));
   box.appendChild(tableHost);
   box.appendChild(more);
   paint();
@@ -3926,13 +4083,13 @@ function bidsTable(x) {
       + (x.source && x.source.document ? x.source.document : '') }),
     srcLinks(x.source),
     el('table', { class: 'mini' }, [
-      el('thead', {}, el('tr', {}, ['Bidder', 'Qty', '$/unit', ''].map((t, k) =>
+      el('thead', {}, el('tr', {}, ['Bidder', 'Quantity', 'Bid $/unit', ''].map((t, k) =>
         el('th', { class: k === 1 || k === 2 ? 'num' : '', text: t })))),
       el('tbody', {}, (x.bids || []).map(b => el('tr', { class: b.low ? 'low' : '' }, [
         el('td', { text: b.bidder || '—' }),
         el('td', { class: 'num', text: qtyFmt(b.quantity) }),
-        el('td', { class: 'num', text: rate(b.unit_price) }),
-        el('td', { class: 'dim', text: b.low ? 'low bidder' : '' }),
+        el('td', { class: 'num', text: historyRate(b.unit_price, true) }),
+        el('td', { class: 'dim', text: b.low ? 'Lowest project total' : '' }),
       ]))),
     ]),
   ]);
@@ -4024,7 +4181,7 @@ function simCard(c, r, detail, grid) {
       el('dt', { text: 'Size' }), el('dd', { text: isNum(c.size_vs_this_job)
         ? c.size_vs_this_job.toFixed(2) + '× this job' : '—',
         title: 'their low bid / our expected low bid' }),
-      el('dt', { text: 'Overlap' }), el('dd', { title: simTip, text: 'shares ' + sh.types + ' of '
+      el('dt', { text: 'Overlap' }), el('dd', { title: simTip, text: 'Shares ' + sh.types + ' of '
         + sh.of_types + ' item types, ' + pct(sh.dollar_share) + ' of the dollars' }),
       el('dt', { text: 'At their prices' }), el('dd', {
         title: at ? 'This job priced from this project\u2019s low-bid prices alone (adjusted to '
@@ -4038,7 +4195,7 @@ function simCard(c, r, detail, grid) {
       srcLinks(c.source),
     ]),
     el('div', { class: 'simfoot' }, [btn,
-      el('span', { class: 'dim', title: simTip, text: 'score ' + (isNum(c.similarity) ? c.similarity.toFixed(2) : '—') })]),
+      el('span', { class: 'dim', title: simTip, text: 'Score ' + (isNum(c.similarity) ? c.similarity.toFixed(2) : '—') })]),
   ]);
   const toggle = () => {
     const open = card.classList.contains('sel');
@@ -4104,7 +4261,7 @@ function renderCompetition(r) {
     s ? el('dt', { text: 'Suggested' }) : null,
     s ? el('dd', { text: s.n + '  \u2014 ' + (s.cell === 'default' ? 'too few similar earlier jobs, so the usual 4'
       : 'the typical number on ' + s.history_lettings + ' earlier ' + s.cell_label) }) : null,
-    el('dt', { text: 'Competition discount' }), el('dd', { text: c.available ? 'the low bid is typically '
+    el('dt', { text: 'Competition discount' }), el('dd', { text: c.available ? 'The low bid is typically '
       + Number(c.f).toFixed(2) + ' \u00d7 the median bid' : 'none \u2014 no estimate' }),
     c.available ? el('dt', { text: 'Based on' }) : null,
     c.available ? el('dd', { text: c.lettings + ' past ' + (c.d1 ? 'TxDOT jobs (size-aware)'
@@ -4121,10 +4278,6 @@ function renderCompetition(r) {
         + c.bin + '-bidder bin') : '') + (s ? ' \u00b7 bidders: rule N1, ' + (s.note || '') : '')
       + (c.note ? ' ' + c.note : '') }),
   ]));
-  host.appendChild(el('div', { class: 'muted-note', style: 'margin-top:8px', text:
-    'The low bid is the lowest of n bids, so more bidders means a lower expected low bid. '
-    + 'The discount goes on the bid total, not on each unit price; owner-set money is added '
-    + 'after it.' }));
 }
 
 /* ================================================================= EXPORT */
@@ -4132,7 +4285,7 @@ function renderCompetition(r) {
 function initExport() {
   // the one export, here only (user, 2026-11-21): the OPCC workbook -- its
   // sheet in the delivered layout, a one-page summary next to the model's
-  // P50 / P80, every line, and the past projects behind each price
+  // P50 / P70, every line, and the past projects behind each price
   // Excel, and the OPCC as it prints as a PDF (user, 2026-11-21)
   ['xlsx', 'pdf'].forEach(kind => $('#btn-export-' + kind).addEventListener('click', () => {
     if (!S.result) return;
@@ -4181,8 +4334,7 @@ function boot() {
   initProject();
   initExport();
   renderStatusBar();
-  renderQuotes();
-  renderOwnerSet();
+  renderPricingInputs();
   refreshEstimateButton();
   pollStatus();
 }

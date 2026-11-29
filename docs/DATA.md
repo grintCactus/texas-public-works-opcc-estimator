@@ -237,6 +237,235 @@ The two largest cities have no public line-item tabs. This is one root cause of 
 - **Decision.** A borrowing scheme passed its registered rule, but the gain was judged to be within noise. It was not installed. The batch stays in staging (`data/raw_downloads/_staging_statewide_2026-11-20/`, with `MANIFEST.csv`) and does not train.
 - **If it is used later:** some files are IDIQ contracts with notional quantities (unit prices only); the Houston and Pharr districts hold more than 60% of the files and must not dominate a regional adjustment.
 
+### 2.5.1 Collection outside DFW on 2026-11-22
+
+The project owner requested continued City and County source collection in other parts of Texas. The batch included document-content review and extraction of table pages, described below, but no model optimization, statewide borrowing, corpus merge or production price changes. After this batch, the owner clarified the **Data Resource Researcher** baseline: future collection consists only of finding public sources, downloading unchanged originals and recording provenance. Content parsing, OCR, table extraction and price analysis are outside that role; see `AGENTS.md`. Existing originals and derived artifacts are retained without deletion.
+
+- **Saved:** 66 engineering documents from 9 cities and 7 counties. One additional unrelated service attachment was identified and excluded, with its original retained locally. The engineering documents include 48 PDFs containing item schedules, 12 totals-only tabs and 6 award-only notices. Two council packets contain several lettings each.
+- **Item schedules:** 53 separate project tables, extracted to individual PDFs with their source document, page numbers, URLs and hashes. All 317 extracted pages render identically to their source pages. All 955 pages of the 67 original downloads rendered successfully. Eleven item schedules print an engineer estimate; it is labelled comparison-only throughout the manifest.
+- **Agencies:** Helotes, Baytown, Mission, Corpus Christi, League City, Tyler, El Paso, Big Lake and San Marcos; Fort Bend, Williamson, Jefferson, El Paso, Calhoun, Wharton and Smith counties. The San Marcos and Wharton downloads are totals-only, not unit-price evidence.
+- **Evidence and limits:** Dates, bidder columns, engineer estimates, average-bid columns, contract type and table pages were reviewed. Missing dates and conflicts remain explicit. IDIQ quantities, sole and two-bidder cases, A+B selection, non-price proposal awards, rejected bids, revised amounts and re-lets are flagged. A unit-price table is not automatically eligible to train or to score project totals.
+- **Duplicate checks:** None of the original PDFs matches the md5 or source URL of the 2,150-file published mirror. One totals-only file is a companion of an item tab and is not another letting. The mirror does not include the earlier statewide staging batch or all later harvests, so this is not a claim of complete historical de-duplication.
+- **Source qualification:** Smith County item schedules came from public commissioner-hosted packet copies. The county's [official September 2025 bond report](https://www.smith-county.com/DocumentCenter/View/1785/Smith-County-Road-and-Bridge-Department-Bond-Update-September-2025-PDF?bidId=) corroborates project identifiers; the unit prices still require corroboration against the county archive. Calhoun County's [annual bid notices and results](https://www.calhouncotx.org/bid-notices-and-results/) were checked for relevant construction awards in 2020-2026.
+- **Not fetched:** Some source responses triggered a conservative verification-marker detector; the bodies were not retained and blocking was not independently confirmed. Those hosts were not revisited. An Odessa packet exceeded the 45 MiB collection cap. Unsupported API endpoints and invalid internal-ID web links were recorded as failed requests, not as evidence that records do not exist. Verified attachment-list API URLs replace the invalid web links in the manifest.
+- **Before any integration:** Complete the company-copy scan, cross-source letting checks, date and scope verification, arithmetic reconciliation and the required unseen forward comparison with printed engineer estimates. No scoring, parser-rule change or rebuild ran in this collection. Hashes of all 18 production data files remained unchanged.
+
+Local collection records are under `data/raw_downloads/_staging_statewide_2026-11-22/`: `FETCH_LOG.csv` preserves every request, `MANIFEST.csv` describes every original PDF, `TABLES.csv` describes the 53 extracted project schedules, `SOURCE_GAPS.csv` records the incomplete sources, and `QUALITY_CHECK.json` records verification. Original downloads, extracted tables and previews stay local and are not committed. Collection and review scripts are in `handoff/scratchpad/harvest_statewide_2026-11-22/scripts/`.
+
+### 2.5.2 Isolated cleaning and database review on 2026-11-22
+
+The owner separately authorized cleaning the collected documents and a new
+optimization test. The frozen reviewed database is
+`data/processed/statewide_2026-11-22/reviewed_public_v2/public_bids.sqlite`.
+Its adjacent `README.md`, `source_review.json` and `sealed.json` record every
+table's decision, evidence and checksums. Original downloads, the first parser
+outputs and intermediate reviewed versions are retained.
+
+- **Inventory:** 69 documents, including two later reference-only sources;
+  all 53 extracted tables have a processing status. Forty-eight tables yielded
+  quote records. Five Corpus Christi tables did not yield normalized quotes;
+  their original documents, OCR output and failure evidence remain available.
+- **Records:** 20,467 column records: 19,109 numeric bidder quotes, one explicit
+  missing quote, 1,232 engineer-estimate rows and 125 computed-column rows.
+  These are extraction counts, not a claim that every row is usable. Engineer
+  and computed columns have separate database views and CSVs.
+- **Source recovery:** Fourteen tables received isolated layout, scope or OCR
+  corrections, without changing production pricing or item-classification
+  rules. Recovery preserves wrapped descriptions, the printed quantity and
+  unit, every named price column, original page numbers and source hashes.
+  Repeated item numbers retain their section and physical item identity.
+- **Checks:** Nine processing-quality tests passed. SQLite's integrity check
+  returned `ok`. Independent review verified the complete bidder identities
+  and column counts, additive base scopes, owner-set full amounts and the five
+  complete engineer-estimate comparison columns. All 67 original downloads
+  and 53 extracted table hashes remained unchanged.
+- **Eligibility:** Ten tables, containing 1,064 complete base items, passed
+  the isolated public benchmark gates; 43 remain held with explicit reasons.
+  Table 1's dash is missing, not zero. Table 3's literal `#N/A` unit is not
+  inferred from its description. Table 13 prints 8 AC while every extension
+  uses 7.5; both printed facts are retained and the table is held. Table 16's
+  allowance conflict is also retained. Table 43's explicit source opening
+  date is 2024-01-11; the manifest's previous 2024-01-18 remains in the audit.
+
+The current external public panel had no matching schedule or quote
+fingerprints. This does not establish absence from the unavailable older
+source corpus. The company-copy exclusion check is not complete because the
+private rules are unavailable on this machine. Every row therefore remains
+`training_eligible=false`: no new document enters production references,
+indices, discounts or calibration. The separately registered round first
+benchmarks eligible documents against the frozen earlier corpus; it does not
+use their bids or engineer estimates to select or fit its candidate. No locked
+holdout or private configuration was opened.
+
+### 2.5.3 Second City and County delivery and combined research database
+
+The second delivery contains 18 distinct official originals from Wichita
+Falls, Round Rock, Killeen, Brazoria County and Burnet County. The raw
+manifest and agency links are under
+`data/raw_downloads/city_county_2026-11-22_225029_utc/`. Its reviewed database
+is `data/processed/city_county_2026-11-22_225029_utc/public_bids_v1.sqlite`.
+Fifteen documents supplied 347 pay items. The tables retain 1,041 printed
+bidder unit prices, 34 bidder cells with just an extended amount, and all
+50 items originally measured as LS. Of 64 reconciled bidder-section totals,
+63 matched exactly. The remaining column differed by $25,000 and the source
+was held from the independent estimate check. Five schedules passed that
+batch's benchmark review. None printed an engineer comparison.
+
+For cross-batch queries run
+`.venv/bin/python handoff/scratchpad/public_bid_catalog/build.py` on the
+working copy. It writes a versioned SQLite snapshot and a hash receipt under
+`data/processed/public_bid_catalog/`. It preserves the source databases, links
+each observed cell to a document hash and source row, and exposes bidder
+observations, engineer comparisons and computed columns in separate views.
+The `reviewed_base_observations` view uses the verified page and item in a
+sealed base schedule. This preserves the original section label even when
+later source review establishes which lines form the base bid.
+The first combined snapshot covers 87 source records (including held and
+reference documents), 20,185 bidder cells, 1,232 engineer cells and 125
+computed cells. Of the bidder cells, 20,150 contain a numeric unit price.
+An entry in the catalog does not confer training eligibility. The source
+review and the actual opening date must be checked for each use.
+
+### 2.5.4 Laredo and the third sealed delivery
+
+The next delivery included 12 new official documents and one retained
+duplicate. Its two distinct itemized Laredo schedules produced 63 items
+including alternates, 360 numeric bidder unit prices, 45 engineer unit
+prices and nine optional cells with no bid. All 14 comparable printed totals
+matched their component rows. The first base scope has 36 items and seven
+bidders plus an engineer comparison. Its owner allowance amount could not be
+independently established before bidding. The second has nine base items
+and three bidders. Its five-percent addition is separate from the base bid.
+
+The combined catalog version `b0088b989eeced07` has 100 source records,
+including the retained duplicate, 20,554 bidder cells, 1,277 engineer cells
+and 125 computed cells. It also holds 232 supporting amounts from the new
+delivery separately from unit prices. The original and combined rows were
+compared both ways by physical item, role, unit, quantities, prices, source
+page and amounts. Differences were zero. See `delivery_scopes` for each new
+schedule's unit, subtotal and contract eligibility, and
+`reviewed_base_observations` for base-bid item evidence. The prior catalog
+is retained. `handoff/scratchpad/public_bid_catalog/append_delivery.py`
+accepts a prior snapshot and a sealed delivery with its physical-row
+crosswalk and scope decisions.
+
+The subsequent `f5d2c33313e906ed` catalog corrects three source-unit
+normalizations. Two Laredo rows printed as “Vertical Foot” now use the
+project's vertical-foot unit VF. A Brazoria County tack coat row printed as
+GALS now uses GAL. The raw units, quantities, bids and engineer estimates
+are preserved. The three items account for ten bidder cells. The revised
+snapshot was checked against both corrected source databases and against
+the prior catalog in both directions for every field other than normalized
+unit. Earlier independent forecasts are retained as originally scored.
+
+### 2.5.5 Rowlett and Weatherford
+
+The fourth municipal delivery contains eight original public files from the
+two cities. There are 52 physical pay items in two tabulations, 443 numeric
+bidder unit prices and five explicit no-bids. Seventeen prices from a single
+cooperative purchasing vendor are stored separately. The original letters,
+bid totals, rebid relationships and arithmetic discrepancies retain their
+own source records. A repeated total in a recommendation letter supplies
+corroboration only. No engineer column was found in these originals.
+
+Research catalog `data/processed/public_bid_catalog/8c957bdca9096f9a/`
+combines 108 source records with 22,404 item/column observations. All 21,956
+previous observations were preserved in a two-way reconciliation. The new
+Weatherford Franklin schedule supports 36 independently checked non-LS
+items, located on two original pages each because separate bidders appear
+on the two pages. This gives 360 eligible physical bidder cells. Count
+distinct source item identities when counting items. Eleven original
+extended amounts differ from quantity times unit price. The source amount
+and recomputed amount are separately accessible; no-bids retain null values.
+The exact public document copies and processing receipts remain in the
+dated intake and processed directories. This catalog is separate from
+production reference prices.
+
+### 2.5.6 Frisco Edgewood original bid tabulation
+
+Five official attachments for Frisco's Edgewood Streambank Stabilization
+(2406-103) were preserved together. The bid tabulation already exists in
+the public historical panel. Source-level review confirmed all 31 base
+items and 62 bidder price/extension pairs, the August 22, 2024 opening,
+five LS items, and the absence of a printed engineer estimate. The two
+submitted bids provide no independent item-level accuracy benchmark. The
+construction-phase contingency is separate from the base price. The
+research catalog snapshot `4a4d54c1db02c69d` preserves 113 documents
+and the same 22,404 ordinary observations. Separate tables link the
+overlap to the existing source and retain the original and reviewed item
+types. The documents did not enter the training or prospective test pool.
+
+### 2.5.7 DeWitt County asphalt rate contracts and Helotes chip seal
+
+Research catalog snapshot `171f042df38c63f1` adds eight official documents,
+bringing the catalog to 121 originals. DeWitt's three annual contracts supply
+142 numeric rate cells and 70 explicit dashes. Their source positions, bidders,
+units, contract conditions and equipment or material descriptions are in
+`annual_rate_quotes`. Contract quantities are unknown. Per-truck delivery
+minimums and installation-only quotes retain their printed conditions.
+Helotes rejected the February bids for CSB 26-01. The separate June rebid
+supplies three as-read base totals and no per-item prices. They are stored
+in `supporting_amounts`. The snapshot retains the 22,404 ordinary observations.
+These additions supply no independent full-project or physical-item scores.
+
+Colorado County's separate 2026 paving-work and oil-supply rate tables
+were publicly opened March 12. Snapshot `85ee7e7181e2d225` adds the five
+official original documents and 216 rate cells, with 208 numeric quotes
+and eight explicit no-bids. Paving includes contractor labor and equipment.
+The oil-supply rates carry their own locations and delivery conditions.
+The county's anticipated road mileage cannot establish purchased gallons
+or cubic yards. This snapshot preserves 428 annual rate cells across both
+counties, including 350 numeric amounts.
+
+Snapshot `d20adb5f7bf1c860` adds three Denton RFP 8902 exhibits, bringing
+the catalog to 129 original documents. Six bidder prices already appear
+in the historical panel. Four are treatment rates per square yard. The
+two mobilization entries depend on how many treatments are called for.
+The city's evaluation uses estimated annual volumes. Its two treatment
+lines each carry 430,000 SY. The contractor's original breakdown and the
+city's evaluation extend one mobilization differently. The record preserves
+both, the annual budget and the five-year contract ceiling separately. These exhibits add
+provenance and scope evidence for existing prices. The 22,404 ordinary
+observations and 428 annual rate cells carry forward intact.
+
+Snapshot `46a831d44a810262` adds Van Zandt County's original 2025–26 and
+2026–27 road-materials files and its May 6 revision. The revision covers
+five delivered products and republishes no seal-coat prices. In the
+reviewed portions, 222 numeric rates and 23 explicit no-bids enter the
+annual-rate table. A separate 39 cells preserve conflicts, rejected bids,
+unsolicited prices and an alternate whose adoption is unknown. Delivered
+and applied rates each retain their printed scope, even when both are
+quoted per SY. The county's precincts are alternative destinations. This
+snapshot has 132 original documents, 673 primary annual-rate cells and
+22,404 ordinary observations. The 127-page coverage register identifies
+the pages and tables still awaiting transcription.
+
+Snapshot `12ced7af0f8113f2` adds the second Van Zandt review on the
+same 127 pages. It adds 290 primary numeric entries, 186 explicit no-bids
+and 34 separately held cells. The result contains 1,149 primary annual
+rate cells, including 862 numeric, across the same 132 source documents.
+Twelve no-response categories remain documented without inferred prices.
+The 24 hot-mix options with unverified completed-work scope remain distinct.
+
+Snapshot `1e700952430ee51a` adds the six conforming bidder columns
+for the City of Mansfield Day Miar project. The earlier panel captured
+four contractors across 161 paid lines. The original's horizontal
+continuation supplied 322 more cells for 966 verified contractor prices.
+All six printed bid totals reconcile. The old 644 cells have explicit
+links to the corresponding observations. The physical-item price view
+contains 148 items. Thirteen LS items are retained in the source and the
+full bid totals. The city's incomplete seventh proposal is identified in
+the original. See `handoff/scratchpad/three_versus_one_external_source_review/`.
+
+Snapshot `5de76f8fbf9f151b` adds four official Frisco exhibits for a
+single 38-item procurement. Each of 114 original contractor observations
+retains its source location. The 29 non-LS median query keys are listed
+in the receipt. Nine LS items remain part of the original base. The
+three bid totals agree to the cent. A same-scope engineer estimate and
+an exact initial publication timestamp have not been verified. The
+opening was October 30, 2025. The city's December 2 council date remains
+a distinct event.
+
 ### 2.6 Cost indices and labour-wage data
 
 The estimator escalates prices with its own matched-pair chained index, computed from the bid data, with one arm for municipal work and one for TxDOT. Outside indices are for comparison. The TxDOT arm follows the shape of TxDOT's Highway Cost Index (correlation 0.84) but not its level (142.2 against 154.9, 2016 = 100).
