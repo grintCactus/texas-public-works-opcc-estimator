@@ -21,6 +21,8 @@ ORIGINAL_FIELDS = ("original_bid_date", "original_date_precision")
 
 
 class AvailabilityExperiment(UnitPricingExperiment):
+    registered_lookup_sha256 = REGISTERED_LOOKUP
+
     def __init__(self, data_dir, price_basis="median", matching="safe_alias"):
         if (price_basis, matching) != ("median", "safe_alias"):
             raise ValueError("The registered availability comparison requires median and safe_alias")
@@ -41,13 +43,13 @@ class AvailabilityExperiment(UnitPricingExperiment):
         self._as_of_factors = lru_cache(maxsize=2048)(super()._factors)
         self._factors = self._target_factors
 
-    @staticmethod
-    def _read_ledger(data_dir):
+    @classmethod
+    def _read_ledger(cls, data_dir):
         path = data_dir / "source-ledger.json"
         if not path.exists():
             return {}
         ledger = json.loads(path.read_text(encoding="utf-8"))
-        if ledger.get("preregistered_lookup_sha256") != REGISTERED_LOOKUP:
+        if ledger.get("preregistered_lookup_sha256") != cls.registered_lookup_sha256:
             raise ValueError("Source ledger does not identify the registered opening-date lookup")
         sources = ledger["admitted_sources"]
         openings = {}
@@ -210,7 +212,7 @@ class AvailabilityExperiment(UnitPricingExperiment):
 
     def provenance(self):
         result = super().provenance()
-        result.update(registered_lookup_sha256=REGISTERED_LOOKUP, verified_added_rows=len(self.additions),
+        result.update(registered_lookup_sha256=self.registered_lookup_sha256, verified_added_rows=len(self.additions),
                       verified_added_contracts=len(self._added_contracts),
                       availability="Opening controls recency, ranking and year. Known public grid dates "
                           "and openings must precede the estimate's issue or opening, whichever is earlier. "
