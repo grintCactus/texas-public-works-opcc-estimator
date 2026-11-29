@@ -39,6 +39,16 @@ def write_panel(rows, path):
 
 
 class TestEligible(unittest.TestCase):
+    def test_printed_al_requires_explicit_allowance_evidence_before_exclusion(self):
+        row = dict(description="Irrigation repair allowance against invoices",
+                   unit="ALLOW", unit_raw="AL", quantity=1)
+        for price in (None, 0, 10000, 43210):
+            self.assertEqual(corpus.exclusion_reason(dict(row, unit_price=price)), "specified_allowance")
+        self.assertEqual(corpus.exclusion_reason(dict(row, description="Irrigation repair")),
+                         "unknown_payment_unit")
+        self.assertEqual(corpus.exclusion_reason(dict(row, unit="EA")), "unknown_payment_unit")
+        self.assertEqual(corpus.exclusion_reason(dict(row, printed_unit="LF")), "unit_conflict")
+
     def test_printed_unit_abbreviations_preserve_payment_scale_and_scope(self):
         for printed in ("Ea.", "Sta.", "Ac.", "Mo.", "Lf."):
             with self.subTest(printed=printed):

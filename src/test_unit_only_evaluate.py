@@ -7,6 +7,33 @@ from src.unit_only_evaluate import bind_unit_evidence, independent_percentiles
 
 
 class TestUnitOnlyDiagnostics(unittest.TestCase):
+    def test_invoice_allowance_excluded_from_actual_and_prediction(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from src.test_unit_only_estimator import obs, write_records
+
+        case = example()
+        case["items"][0]["family"] = "excavation"
+        case["items"][1].update(description="Water service repair allowance against invoices",
+                                unit="ALLOW", unit_raw="AL")
+        for column in case["quotes"].values():
+            column[1]["unit"] = "AL"
+        case["incumbent"]["lines"][1].update(unit="ALLOW", unit_raw="AL")
+        history = obs(1, "2024-03-01", 5, description="Trench", item_family="excavation",
+                      unit="CY", quantity=10)
+        with TemporaryDirectory() as work:
+            forecast = predict_case(case, write_records(Path(work), [history]))
+        allowance = forecast["lines"][1]
+        self.assertEqual(allowance["scope_reason"], "specified_allowance")
+        self.assertEqual(allowance["references"], [])
+        for label in ("p50", "p70", "p80"):
+            self.assertIsNone(allowance["unit_price_" + label])
+        self.assertEqual(forecast["headline"]["p50"], 50)
+        result = evaluate(case, forecast)
+        bind_unit_evidence(case, result, forecast)
+        self.assertEqual((result["full_original_low"], result["official_eligible_subtotal"]), (51, 50))
+        self.assertEqual(independent_percentiles([result])["p50"]["all_available_projects_by_arm"]["candidate"]["n"], 1)
+
     def test_each_percentile_uses_its_own_pairs(self):
         case = example()
         forecast = predict_case(case, Fake())

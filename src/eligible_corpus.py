@@ -19,8 +19,10 @@ from tempfile import TemporaryDirectory
 
 if __package__:
     from . import bidder_identity, coverage, opcc_accuracy, rate_kind
+    from .verified_base_position import verifies_base_name
 else:
     import bidder_identity, coverage, opcc_accuracy, rate_kind
+    from verified_base_position import verifies_base_name
 
 MARKETS = {"city_bidtab": "municipal", "txdot": "txdot", "txdot_archive": "txdot"}
 FALSE = {"false", "no", "n", "0"}
@@ -168,7 +170,9 @@ def bid_scope_reason(row):
     if labels == {"alternate"} or explicit_alternate:
         return "alternate"
     desc = str(row.get("description") or row.get("desc_norm") or "")
-    if ALT.match(str(row.get("item_no") or "")) or ALT.match(desc):
+    if ALT.match(str(row.get("item_no") or "")):
+        return "alternate"
+    if ALT.match(desc) and not verifies_base_name(row):
         return "alternate"
     return ""
 
@@ -192,6 +196,12 @@ def original_payment_reason(row, desc, unit):
             or any(_normalized_text(row.get(k)) in LUMP_SUM_PROVENANCE
                    for k in ("unit_note", "qty_source"))):
         return "lump_sum"
+    printed = {printed_unit_label(u) for u in original}
+    if ("AL" in printed and printed_unit_label(unit) in {"ALLOW", "ALLOWANCE", "ALW"}
+            and re.search(r"\ballowances?\b", desc, re.I)):
+        if printed <= {"AL", "ALLOW", "ALLOWANCE", "ALW"}:
+            return "specified_allowance"
+        return "unit_conflict"
     key = str(row.get("project_key") or "").partition("::")[0].rsplit("/", 1)[-1]
     proof = PAYMENT_UNIT_REVIEWS.get(key)
     if proof and proof["printed_unit"] in {"LS", "LUMP SUM"}:

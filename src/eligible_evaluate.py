@@ -22,7 +22,8 @@ SCHEDULE_FIELDS = ("row_id", "item_no", "description", "desc_norm", "item_family
                    "bid_scope", "section_role", "scope", "pricing_mode", "is_alternate",
                    "not_covered", "uncovered", "is_uncovered", "new_item", "owner_fixed", "coverage_class", "status",
                    "covered", "family_src", "pricing_status", "coverage_status", "source",
-                   "printed_unit", "original_unit", "unit_note", "qty_source")
+                   "printed_unit", "original_unit", "unit_note", "qty_source",
+                   "source_page", "source_scope_witness")
 SPLITS = ("development_replay", "retrospective_external", "prospective")
 EXCLUDED = {"excluded_ls", "not_covered"}
 ARMS = ("incumbent", "candidate")
@@ -135,6 +136,9 @@ def schedule_positions(case):
     # A subsequently observed winner's unit is checked separately by source_cell_error.
     items = [{**{k: row[k] for k in SCHEDULE_FIELDS if k in row},
               "project_key": row.get("project_key") or case["project_key"]} for row in case["items"]]
+    for item in items:
+        if item.get("source_scope_witness"):
+            item.update(owner=case.get("owner"), market=case.get("market"))
     return index_rows(items)
 
 

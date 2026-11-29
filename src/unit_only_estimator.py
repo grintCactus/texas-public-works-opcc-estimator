@@ -335,6 +335,8 @@ class UnitOnlyEstimator:
             row = dict(item)
             if not row.get("project_key"):
                 row["project_key"] = project_key
+            if row.get("source_scope_witness"):
+                row.update(market=market, owner=owner if owner is not None else row.get("owner"))
             reason = scope.exclusion_reason(row)
             q = numeric(row.get("quantity"))
             line = dict(row_id=row.get("row_id", i), item_no=row.get("item_no", ""),
