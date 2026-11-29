@@ -1253,3 +1253,14 @@ Line prices are compared with the median bidder's, on lines with at least 3 bidd
 | W36; CW12, CW24; R1, R2; FC; OW1, OW2 | Level corrections: a 36-month window; recency-weighted centring; ridge centring by size; a facility-job correction; owner effects. |
 | M_T; M_Z | Round 19: per-job P80 margins by thin-evidence share; by size. |
 | UNIT_POOL; U3; U4 | Unit conversion: pool all units of a dimension; convert only thin units; leave thin rare-unit lines unpriced. |
+
+## Eligible unit pricing candidate
+
+Registered 2026-11-29T01:01:59+00:00, before building or scoring this candidate. The source revision for the incumbent is 8719456. Retain the published estimator as the comparison. This is one scope change for a separate candidate.
+
+- Use public contractor base-bid rows. Exclude a pay item before reading its price if its original or normalized payment unit is lump sum or its estimate-time coverage is Not Covered. Preserve physical units, payment scale and row identity. Make no model estimate for these rows. Independently entered worksheet amounts are outside the model.
+- Apply that same scope to the training and target data, including all references, quantity effects, inflation, bidder counts and competition factors, size, comparable projects, and percentile calibration. Recompute bidder subtotals on identical eligible rows before fitting. Never reuse whole-bid winner labels or full-bid aggregates to fit parameters. No cold-start fallback to the old market tables. Score only information dated strictly before each opening, and distinguish independently verified source dates from ordinary archive dates.
+- Preserve the existing line-pricing and project-combination methods where supported. Freeze the feature rules and thresholds before outcome review. Do not tune against the replay or open the locked public test set.
+- Compare against the publicly identified original base low bidder on the identical eligible lines only. Report the lowest eligible basket separately if its bidder differs. Never fill missing quantities or eligible prices with zero. Hold incomplete comparisons and report their count and reason. Prior inspected sources, including Mansfield, are retrospective examples.
+- Required functional gate: excluded lines receive no model price. Changing every excluded quotation must leave all fitted parameters, chosen comparables, eligible line prices and percentiles unchanged. Verify mixed-unit and all-excluded schedules and date isolation.
+- Adoption requires better paired forward unit accuracy (median absolute percentage error), no worse project P50 median absolute percentage error or P80 median overshoot conditional on covering the bid, and at least 80 percent P80 coverage on the same eligible jobs. Report the denominator, held jobs, project source and independent validation limits. Without sufficient comparable evidence, keep the candidate available for review and retain the published baseline.
