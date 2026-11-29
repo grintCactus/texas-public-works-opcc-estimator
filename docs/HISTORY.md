@@ -802,6 +802,19 @@ The owner changed what can go live: not only a more accurate total, but also, wi
     - City: P50 median deviation 17.5% → 18.0%, P70 29.0% → 29.3%, P80 37.3% → 40.1% (P80 under 32 → 28).
     - TxDOT: P50 14.5% → 15.8%, P70 17.3% → 18.4%, P80 26.6% → 27.9%.
     - The pricing is the same; only the accuracy claim was optimistic.
+    - The page now quotes the expected-bidder figures.
+- **No price is the same as not covered (the owner, 2026-11-29 afternoon).** The owner's words: "No price, not covered and lump sums are all the same to me: I cannot give a number, so I treat them as not there; my comparisons leave them out. In the page I enter them myself before estimating; my price does not touch the model, but every total shown includes it, and my price comes first."
+  - **Back-test (installed).** Unpriced lines were already out of both sides (`scope_actual`); two places did not follow the rule:
+    - The comparables half of P50 still priced such a line through a comparable's similar line. It now leaves them out (`NO_PRICE_OUT`), as it leaves out not-covered lines.
+    - A letting with under 90% of its scope priced was dropped whole. It is now scored on its priced lines (`MIN_PRICED_SHARE` 0; at least 3 priced lines). This adds 25 lettings (3 city lettings in 2024–26).
+    - Effect, small and the right way. City T1 0.2507 → 0.2493 on the common lettings. With the expected bidders: P50 median error 18.0% → 17.8%, P70 29.3% → 28.3%, P80 40.1% → 38.8%.
+  - **Web app.**
+    - **One category, "Your price", for every line the model does not price:** lump sums (mobilization keeps its percentage), specialty items, lines without a unit or without bid history for their item type (the server's `needs_price`), new items and owner-set amounts. All must be filled before Estimate.
+    - **Totals.** Every total shown counts your prices first:
+      - Your OPCC;
+      - P50 / P70 / P80 "with your prices": the model's figures with your price replacing the model's own amount on each line you priced, plus the lines left to you. The model's own figures are named beside them.
+    - **The model never reads your prices.**
+    - **Wording.** The old badges, alerts and export labels ("Not covered", "Low confidence", "Engineer input", "Allowance amount missing", "not priced") became "Your price". The manual says the same.
 - **Screened offline and dropped.** The comparables blend weight (0.5 is best), recency-weighted centring (nothing on top of round 31), a bidder-count factor (does not carry forward), factors by item family.
 - **After.** At 18:23 the owner decided to pause optimization when this round finished.
 - **Local report.** `reports/p50_fix_round20.md`.

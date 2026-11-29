@@ -16,7 +16,8 @@ Written 2026-11-21 and updated 2026-11-23 for whoever maintains this project nex
   - the local text model in `models/bge-small-en-v1.5/`;
   - `data/clean/semantic_desc_index.json` and `semantic_desc_vectors.npy` (rebuild with `python -B src/semantic_embed.py build` after a data build).
   - Without them the tier is skipped.
-- **Known answer of this working copy** (the fixture below; municipal, 5 bidders, 2025-03-10): P50 $685,803.49, P70 $789,377.75, P80 $894,000.00.
+- **Known answer of this working copy** (the fixture below; municipal, 5 bidders, 2025-03-10): P50 $669,621.34, P70 $788,453.96, P80 $870,500.69 (after the semantic tier's 100-letting start, TxDOT's recent-price blend and the no-price rule).
+- **The web app's "Your price" (local only, 2026-11-29).** Every line the model does not price must have the user's line total before Estimate. The totals shown put the user's prices first; the model never reads them (`docs/HISTORY.md`).
 
 ## Current evaluation scope
 

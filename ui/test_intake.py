@@ -547,8 +547,9 @@ class ExportSafety(unittest.TestCase):
 # ===========================================================================
 class WorksheetComparison(unittest.TestCase):
     """QA 2026-11-20: your OPCC is compared with the model on the same
-    lines -- P50 / P80 leave the not-covered lines out, so your amounts for
-    them (vendor quotes) are added to the model's side as well."""
+    lines; since 2026-11-29 (owner: "my price comes first") the model's side
+    takes your price on every line you priced -- a not-covered line's quote is
+    added, a typed price replaces the model's own amount for that line."""
 
     RESULT = {"headline": {"p50": 700000.0, "p80": 980000.0},
               "lines": [{"row_id": "r1", "status": "priced", "quantity": 10.0,
@@ -572,15 +573,20 @@ class WorksheetComparison(unittest.TestCase):
         summary = next(sec for sec in worksheet.sections(self.RESULT, ws, None)
                        if sec[0] == "OPCC worksheet")
         rows = dict((r[0], r[1:]) for r in summary[2] if r)
-        self.assertEqual(rows["Your OPCC vs P50 + not-covered lines"][0], 0.0)
+        self.assertEqual(rows["Your OPCC vs P50 with your prices"][0], 0.0)
 
-    def test_without_not_covered_lines_nothing_changes(self):
+    def test_your_typed_price_replaces_the_models_on_its_line(self):
         import worksheet
         res = dict(self.RESULT, lines=self.RESULT["lines"][:2])
         ws = {"lines": [{"row_id": "r1", "your_unit": 70000.0, "src": "you"}]}
         t = worksheet.totals(res, ws)
+        # P50 700,000 - the model's 650,000 for r1 + your 700,000
+        self.assertEqual(t["model_p50"], 750000.0)
+        self.assertEqual(t["vs_p50"]["amount"], 0.0)
+        # a price that is not yours (the model's own) changes nothing
+        t = worksheet.totals(res, {"lines": [{"row_id": "r1", "your_unit": 65000.0,
+                                              "src": "model"}]})
         self.assertEqual(t["model_p50"], 700000.0)
-        self.assertEqual(t["vs_p50"]["amount"], 50000.0)
 
 
 # ===========================================================================

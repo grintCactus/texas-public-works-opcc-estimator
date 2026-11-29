@@ -639,6 +639,13 @@ SEMANTIC_SAME_SETTINGS = {"emb": "semantic_desc_vectors.npy", "index": "semantic
 SEMANTIC_SAME = dict(SEMANTIC_SAME_SETTINGS)   # ON since 2026-11-29 (owner's decision; agent sem2, local)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
+# The owner (2026-11-29): "no price is the same as not covered and lump sums: I cannot give a number, so I treat them
+# as not there; my comparisons leave them out."  NO_PRICE_OUT: the comparables half of P50 leaves out the lines the
+# line pricing could not price (as it leaves out the not-covered ones).  MIN_PRICED_SHARE: the share of a letting's
+# covered scope lines the back-test must price for the letting to be scored (0.9 before 2026-11-29); its unpriced
+# lines are out of both sides (scope_actual), so none is dropped for them.
+NO_PRICE_OUT = True
+MIN_PRICED_SHARE = 0.0
 ELIGIBLE_FITS = frozenset(ELIGIBLE_PARTS)   # ON since round 30 (2026-11-29, local)
 DISC_ELIGIBLE_FILE = "competition_discount_eligible.csv"   # written by calibrate_forward
 INDEX_ELIGIBLE_FILE = "index_eligible.csv"                 # written by calibrate_forward
@@ -3645,9 +3652,12 @@ def sm_desc_sizes(pairs):
 
 def _cmp_call(tab, items, trace, n_unc, n_bidders, market, to_year, d,
               target):
-    """V2's comparables price for estimate(): the uncovered lines stay out."""
-    if n_unc:                  # coverage: the uncovered lines stay out of V2
-        keep = [i for i, t in enumerate(trace) if not t.get("uncovered")]
+    """V2's comparables price for estimate(): the uncovered lines stay out,
+    and (NO_PRICE_OUT) so do the lines the line pricing could not price."""
+    if n_unc or NO_PRICE_OUT:  # coverage: the uncovered lines stay out of V2
+        keep = [i for i, t in enumerate(trace) if not t.get("uncovered")
+                and (not NO_PRICE_OUT or t.get("price")
+                     or t.get("fixed_amount"))]
         return _comparables_price(tab, [items[i] for i in keep],
                                   [trace[i] for i in keep], n_bidders, market,
                                   to_year, d, target)
@@ -5103,7 +5113,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ck = [k for k in ck if k in sk_]         # round 21: in the scope
         pr = sum(1 for k in ck if ok[k])
         tot, fixed = r["market_total"], r["fixed_total"]
-        if pr < 0.9 * len(ck) or tot <= 0:
+        if pr < MIN_PRICED_SHARE * len(ck) or pr < MIN_SCHEDULE_ITEMS or tot <= 0:
             cov["under_90pct_priced"] += 1
             continue
         cv = (scope_actual(d, ck, ok, unc, wt) if SCOPE_UNIT_LINES
@@ -6936,6 +6946,11 @@ def _selftest():
         ((12, 1), None, None))
     chk("42 recent window: on in production, TxDOT only, half and half",
         (tuple(CLOSE_RECENT["markets"]), CLOSE_RECENT["w"]), (("txdot",), 0.5))
+
+    # 43. the owner's rule (2026-11-29): a line the model cannot price is out
+    #     of the comparables half too, and no letting is dropped for it
+    chk("43 no-price lines out of the model; no letting dropped for them",
+        (NO_PRICE_OUT, MIN_PRICED_SHARE), (True, 0.0))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

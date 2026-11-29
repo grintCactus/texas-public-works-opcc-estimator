@@ -151,12 +151,42 @@ def totals(result: dict, ws: dict) -> dict:
     rec = recommended_basis(result)
     recommended = p70 if rec == "p70" else p80
     hc = h.get("contingency") or {}
-    # Model figures leave the not-covered lines out; your OPCC has your amounts
-    # for them (vendor quotes): the comparison adds those amounts to the
-    # model's side too, so it compares like with like
-    m50 = p50 + not_covered if p50 else p50
-    m70 = p70 + not_covered if p70 else p70
-    m80 = p80 + not_covered if p80 else p80
+    # The model's figures with your prices first (owner, 2026-11-29: "the
+    # total has to take my prices, and my price comes first"), as the page's
+    # yourAdjust(): a line you priced -- one the model leaves to you, or one
+    # where you typed your own price -- counts at your amount, and the model's
+    # own amount for it (its P50 amount, scaled to the basis like the rest of
+    # the modelled part) comes out. Owner-set money and shares are in the
+    # model's figures at face value already.
+    fixed = _f(h.get("fixed_total")) or 0.0
+
+    def with_yours(v):
+        if not v:
+            return v, 0.0
+        base = (p50 or 0.0) - fixed
+        ratio = (v - fixed) / base if base > 0 else 1.0
+        adj, yours_ = 0.0, 0.0
+        for l in lines:
+            if below_subtotal(l) or l.get("status") == "owner_set":
+                continue
+            w = by.get(str(l.get("row_id"))) or {}
+            if w.get("src") not in ("you", "quote"):
+                continue
+            a = line_amount(l, w)
+            if a is None:
+                continue
+            p50amt = _f(l.get("amount_p50"))
+            if p50amt is None:
+                up, q = _f(l.get("unit_price_p50")), _f(l.get("quantity"))
+                p50amt = up * q if (up is not None and q is not None) else 0.0
+            own = p50amt * ratio if l.get("status") == "priced" else 0.0
+            adj += a - own
+            yours_ += a
+        return v + adj, yours_
+
+    m50, your_prices = with_yours(p50)
+    m70, _ = with_yours(p70)
+    m80, _ = with_yours(p80)
 
     def diff(m):
         return None if not m else {"amount": yours - m, "ratio": yours / m - 1}
@@ -168,7 +198,7 @@ def totals(result: dict, ws: dict) -> dict:
     return {"subtotal": sub, "schedule_contingency": sched,
             "contingency_pct": c, "contingency": cont,
             "your_opcc": yours, "owner_set": owner_set, "quotes": quotes,
-            "not_covered": not_covered,
+            "not_covered": not_covered, "your_prices": your_prices,
             "missing": missing, "p50": p50, "p70": p70, "p80": p80,
             "p50_split": split("p50"), "p70_split": split("p70"), "p80_split": split("p80"),
             "model_p50": m50, "model_p70": m70, "model_p80": m80,
@@ -831,8 +861,8 @@ def _summary_page(sh, result: dict, ws: dict, t: dict):
     row("Sub-Total (your line amounts)", t["subtotal"], bold=True)
     if t["owner_set"]:
         row("of which owner-set allowances", t["owner_set"], indent=2)
-    if t["quotes"]:
-        row("of which quotes or assumptions for not-covered items", t["quotes"], indent=2)
+    if t["your_prices"]:
+        row("of which your prices", t["your_prices"], indent=2)
     for l, w, a in t["below"]:
         row(_below_label(l), a)
     if show_extra(t):
@@ -847,16 +877,17 @@ def _summary_page(sh, result: dict, ws: dict, t: dict):
     r += 1
     head("COMPARED WITH THE MODEL", {2: "Amount", 3: "Your OPCC vs it", 4: ""})
     b2 = r - 1
-    nc = " + not-covered lines" if t["not_covered"] else ""
+    nc = " with your prices" if t["your_prices"] else ""
     row("Expected low bid (P50)" + nc, t["model_p50"], vs=t["vs_p50"])
     row("Recommended OPCC (%s)" % rec.upper() + nc,
         t["model_" + rec], vs=t["vs_" + rec])
     if rec == "p70":
         row("P80 baseline" + nc, t["model_p80"], vs=t["vs_p80"])
     blocks.append((b2, r - 1))
-    if t["not_covered"]:
-        note("The model figures leave the not-covered lines out; your amounts for them "
-             "(%s) are added to each here." % ("$" + format(round(t["not_covered"]), ",")))
+    if t["your_prices"]:
+        note("Your prices (%s) come first: they replace the model's price on the lines "
+             "you priced and add the lines the model leaves to you."
+             % ("$" + format(round(t["your_prices"]), ",")))
     r += 1
     head("NOTES")
     if ws.get("basis") == "history":
@@ -1009,7 +1040,7 @@ def sections(result: dict, ws: dict, refs: Optional[dict]) -> list:
         # subtotal, then the contingency below it, then the total
         ["Subtotal (your line amounts)", _m(t["subtotal"])],
         ["  of which owner-set allowances", _m(t["owner_set"])],
-        ["  of which quotes or assumptions for not-covered items", _m(t["quotes"])],
+        ["  of which your prices", _m(t["your_prices"])],
     ]
     for l, w, a in t["below"]:
         pct = share_pct(l)
@@ -1041,18 +1072,18 @@ def sections(result: dict, ws: dict, refs: Optional[dict]) -> list:
     s80, c80 = t["p80_split"]
     if s80 is not None:
         head_rows += [["  P80 subtotal", _m(s80)], ["  P80 contingency", _m(c80)]]
-    nc = t["not_covered"]
+    nc = t["your_prices"]
     if nc:
         head_rows += [
-            ["  your amounts for the not-covered lines (outside the model figures)",
-             _m(nc)],
-            ["Model P50 + not-covered lines", _m(t["model_p50"])],
+            ["  your prices (they come first: they replace the model's price on the "
+             "lines you priced and add the lines the model leaves to you)", _m(nc)],
+            ["Model P50 with your prices", _m(t["model_p50"])],
         ]
         if trial:
-            head_rows.append(["Model P70 + not-covered lines", _m(t["model_p70"])])
-        head_rows.append(["Model P80 + not-covered lines"
+            head_rows.append(["Model P70 with your prices", _m(t["model_p70"])])
+        head_rows.append(["Model P80 with your prices"
                           + (" (baseline)" if trial else ""), _m(t["model_p80"])])
-    vs = " + not-covered lines" if nc else ""
+    vs = " with your prices" if nc else ""
     head_rows += [
         ["Your OPCC vs P50" + vs, _m((t["vs_p50"] or {}).get("amount")),
          "" if not t["vs_p50"] else "%+.1f%%" % (100 * t["vs_p50"]["ratio"])],

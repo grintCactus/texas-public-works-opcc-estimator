@@ -251,7 +251,7 @@ class Safety(unittest.TestCase):
                 self.assertIsNone(ln["amount_p50"])
                 self.assertTrue(any(w["level"] == "severe"
                                     for w in ln["warnings"]))
-                self.assertIn("lines_unpriced",
+                self.assertIn("your_price",
                               {a["code"] for a in r["alerts"]})
 
     def test_single_bidder_gets_no_discount(self):
@@ -395,7 +395,7 @@ class NotCovered(unittest.TestCase):
             self.assertEqual(ln["status"], "not_covered")
             self.assertIsNone(ln["amount_p50"])
         self.assertTrue(r["headline"]["covered_only"])
-        self.assertIn("not_covered", {a["code"] for a in r["alerts"]})
+        self.assertIn("your_price", {a["code"] for a in r["alerts"]})
 
     def test_uncovered_lines_do_not_move_p50(self):
         base = estimate(CREEK)
@@ -1359,7 +1359,7 @@ class Export(unittest.TestCase):
         text = data.decode("utf-8-sig")
         for s in ("Expected low bid (P50)", "Recommended OPCC (%s)"
                   % exporter.recommended_basis(self.r).upper(),
-                  "Not covered", "Low confidence", "Lines",
+                  "Your price", "Low confidence", "Lines",
                   "Similar past projects", "matched lines", "Competition",
                   "Forward accuracy",
                   "Submersible Pump", "Complete total"):
@@ -1376,7 +1376,7 @@ class Export(unittest.TestCase):
             json.dumps({"result": app._clean(self.r)}).encode())
         self.assertEqual(st, 200)
         wb = openpyxl.load_workbook(io.BytesIO(data))
-        self.assertEqual(wb.sheetnames, ["Summary", "Not covered",
+        self.assertEqual(wb.sheetnames, ["Summary", "Your price",
                                          "Low confidence", "Lines",
                                          "Similar projects", "Matched lines"])
 
@@ -1387,6 +1387,48 @@ class Export(unittest.TestCase):
 
 
 # ===========================================================================
+class YourPrice(unittest.TestCase):
+    """2026-11-29 (owner): not covered and not priced are one thing -- left
+    out of the model and priced by you before Estimate; your price comes
+    first in every total. The server says which lines the model will not
+    price (needs_price); the page asks for them all before estimating."""
+
+    def test_the_server_names_the_lines_the_model_will_not_price(self):
+        E = ep._E()
+        cases = [("Temporary Access Route", "LS", "lump_sum"),
+                 ("Construction Staking", "LS", "lump_sum"),
+                 ("Traffic Control", "LS", "lump_sum"),
+                 ("Tree Removal (6-12 in)", "", "no_unit"),
+                 ("Submersible Pump, 15 HP", "EA", "not_covered"),
+                 ("Mobilization", "LS", None),
+                 ("Irrigation Allowance for Replacements or Adjustments", "LS", "lump_sum"),
+                 ("Unclassified Channel Excavation", "CY", None),
+                 ("8 inch PVC SDR-26 Sanitary Sewer Pipe", "LF", None)]
+        for desc, unit, want in cases:
+            with self.subTest(desc=desc):
+                c = ENG.classify_one(desc, unit, quantity=100)
+                self.assertEqual(c["needs_price"], want, c.get("family"))
+        # the estimate's own classification skips the check (no extra pricing)
+        self.assertIsNone(ENG.classify_one("Temporary Access Route", "LS",
+                                           check_price=False)["needs_price"])
+        self.assertTrue(E.scope_lump_sum("misc", "LS", "temporary access route"))
+
+    def test_the_page_asks_for_every_one_before_estimating(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        body = _js_function(js, "requiresTakeoffPrice")
+        for k in ("needs_price", "owner_set_like", "coverage_class", "lowconf_class"):
+            self.assertIn(k, body)
+        reason = _js_function(js, "yourPriceReason")
+        for k in ("'lump sum'", "'no unit'", "'no bid history'", "'new item'",
+                  "'owner-set amount'"):
+            self.assertIn(k, reason)
+        # one badge and one alert for them all; no "Not covered" / "not priced" split
+        self.assertIn("'Your price: ' + yp", _js_function(js, "clsCell"))
+        self.assertNotIn("'Not covered: ' + c.coverage_label", js)
+        self.assertIn("'your_price'", _js_function(js, "renderWarnings"))
+        self.assertIn("yourAdjust(r, 'p70')", _js_function(js, "wsTotals"))
+
+
 class P70Exports(unittest.TestCase):
     """P70 is a separate figure; saved P80 prices and totals stay intact."""
 
@@ -1417,17 +1459,20 @@ class P70Exports(unittest.TestCase):
                         "src_label": "your price"},
                        {"row_id": "b", "src": "quote", "your_amount": 500.0}]}
 
-    def test_totals_keep_p70_p80_and_engineer_prices_separate(self):
+    def test_totals_keep_p70_p80_and_take_your_prices_first(self):
+        """2026-11-29 (owner: "my price comes first"): your price for line a
+        (1,234.50) replaces the model's own amount for it at each basis (1,000
+        x 1.2 at P70, x 1.4 at P80), and the quote for b is added."""
         import worksheet
         t = worksheet.totals(self.result, self.ws)
         self.assertAlmostEqual(t["your_opcc"], 1907.95)
         self.assertEqual(t["p70"], 1200.0)
         self.assertEqual(t["p80"], 1400.0)
-        self.assertEqual(t["model_p70"], 1700.0)
-        self.assertEqual(t["model_p80"], 1900.0)
+        self.assertAlmostEqual(t["model_p70"], 1734.5)
+        self.assertAlmostEqual(t["model_p80"], 1734.5)
         self.assertEqual(t["p70_split"], (1200.0, 0.0))
-        self.assertAlmostEqual(t["vs_p70"]["amount"], 207.95)
-        self.assertAlmostEqual(t["vs_p80"]["amount"], 7.95)
+        self.assertAlmostEqual(t["vs_p70"]["amount"], 173.45)
+        self.assertAlmostEqual(t["vs_p80"]["amount"], 173.45)
         self.assertAlmostEqual(t["suggested_contingency_pct"], 20.0)
 
     def test_workbook_uses_true_p70_and_preserves_saved_p80_basis(self):
@@ -1440,8 +1485,8 @@ class P70Exports(unittest.TestCase):
                     worksheet.to_xlsx(self.result, ws, None)), data_only=True)
                 by = {r[0].value: r for r in wb["Summary"].iter_rows() if r[0].value}
                 self.assertIn(basis.upper(), by["Prices start from"][1].value)
-                self.assertEqual(by["Recommended OPCC (P70) + not-covered lines"][1].value, 1700.0)
-                self.assertEqual(by["P80 baseline + not-covered lines"][1].value, 1900.0)
+                self.assertAlmostEqual(by["Recommended OPCC (P70) with your prices"][1].value, 1734.5)
+                self.assertAlmostEqual(by["P80 baseline with your prices"][1].value, 1734.5)
                 self.assertAlmostEqual(by["Project Total"][1].value, 1907.95)
                 line = next(r for r in wb["OPCC"].iter_rows()
                             if r[1].value == "Public test item")
@@ -1538,9 +1583,9 @@ class HistoryPriceExports(unittest.TestCase):
         self.assertIn("recent matching public bid medians", summary["Prices start from"])
         self.assertNotIn("P70", summary["Prices start from"])
         self.assertAlmostEqual(summary["Project Total"], self.start * 10 + 500)
-        self.assertEqual(summary["Expected low bid (P50) + not-covered lines"], 1500)
-        self.assertEqual(summary["Recommended OPCC (P70) + not-covered lines"], 1700)
-        self.assertEqual(summary["P80 baseline + not-covered lines"], 1900)
+        self.assertEqual(summary["Expected low bid (P50) with your prices"], 1500)
+        self.assertEqual(summary["Recommended OPCC (P70) with your prices"], 1700)
+        self.assertEqual(summary["P80 baseline with your prices"], 1900)
         headers = [c.value for c in wb["Lines"][2]]
         self.assertIn("Model P50 historical accuracy", headers)
         self.assertNotIn("Typical accuracy", headers)
@@ -2417,8 +2462,15 @@ class Worksheet(unittest.TestCase):
                    for l in self.result["lines"] if l["unit_price_p50"])
         self.assertAlmostEqual(t["subtotal"], want, places=4)
         self.assertAlmostEqual(t["your_opcc"], want * 1.05, places=4)
-        self.assertAlmostEqual(t["vs_p50"]["amount"],
-                               want * 1.05 - self.result["headline"]["p50"], places=4)
+        # your prices come first (2026-11-29): each priced line's model
+        # amount is replaced by yours on the model's side too
+        own = sum(l["amount_p50"] if l.get("amount_p50") is not None
+                  else l["unit_price_p50"] * l["quantity"]
+                  for l in self.result["lines"]
+                  if l["status"] == "priced" and l["unit_price_p50"])
+        m50 = self.result["headline"]["p50"] - own + want
+        self.assertAlmostEqual(t["model_p50"], m50, places=4)
+        self.assertAlmostEqual(t["vs_p50"]["amount"], want * 1.05 - m50, places=4)
         self.assertAlmostEqual(t["suggested_contingency_pct"], 100 * (
             self.result["headline"][exporter.recommended_basis(self.result)]
             / self.result["headline"]["p50"] - 1))
@@ -2591,7 +2643,8 @@ class Worksheet(unittest.TestCase):
         self.assertAlmostEqual(by["Construction Contingency (10%)"][1].value, t["contingency"], places=4)
         self.assertEqual(by["Project Total"][1].number_format, '"$"#,##0')
         rec = exporter.recommended_basis(self.result)
-        vs = by["Recommended OPCC (%s)" % rec.upper()]
+        vs = by["Recommended OPCC (%s)%s" % (rec.upper(), " with your prices"
+                                              if t["your_prices"] else "")]
         self.assertAlmostEqual(vs[2].value, t["vs_" + rec]["amount"], places=4)
         self.assertAlmostEqual(vs[3].value, t["vs_" + rec]["ratio"], places=6)
         self.assertEqual(vs[3].number_format, "+0.0%;-0.0%;0.0%")
@@ -2971,7 +3024,7 @@ class QaRegressions20261120(unittest.TestCase):
     def test_the_model_side_carries_the_not_covered_lines(self):
         body = _js_function(self.js, "wsTotals")
         self.assertIn("nc += a", body)
-        self.assertIn("m50: plus(h.p50)", body)
+        self.assertIn("m50: plus(h.p50, y50)", body)
         self.assertIn("vs(t.m50)", _js_function(self.js, "renderWsTotals"))
 
     def test_the_status_bar_count_follows_the_memory(self):

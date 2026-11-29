@@ -79,20 +79,22 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: a user could know before the bid (rule N1, the page's own suggestion; the owner,
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
-#: forward run with BIDDER_COUNT = "n1" (p50fix/bidders/fwd/fwd_n1_rb1.json: size
-#: match + semantic tier with its 100-letting start + TxDOT's recent-window blend).
+#: forward run with BIDDER_COUNT = "n1" (p50fix/noprice/fwd/fwd_np_n1.json: size
+#: match + semantic tier with its 100-letting start + TxDOT's recent-window blend;
+#: lines the model cannot price out of both sides and out of the comparables, no
+#: letting dropped for them -- the owner's rule of 2026-11-29).
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 233, "p50_median_error": 0.180,
-                  "p80_under": 0.120, "median_overshoot": 0.433,
-                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices; local)"},
+                  "lettings": 236, "p50_median_error": 0.178,
+                  "p80_under": 0.127, "median_overshoot": 0.432,
+                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
-              "lettings": 801, "p50_median_error": 0.150,
-              "p80_under": 0.130, "median_overshoot": 0.331,
-              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices; local)"},
+              "lettings": 802, "p50_median_error": 0.149,
+              "p80_under": 0.130, "median_overshoot": 0.332,
+              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -101,8 +103,8 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7511], [0.85, 0.6652], [0.9, 0.5579], [0.95, 0.4592], [1.0, 0.3991], [1.05, 0.3348], [1.1, 0.2747], [1.15, 0.2446], [1.2, 0.1845], [1.25, 0.1459], [1.3, 0.1116], [1.35, 0.103], [1.4, 0.0944], [1.45, 0.0858], [1.5, 0.0858], [1.55, 0.073], [1.6, 0.073], [1.65, 0.0644], [1.7, 0.0644], [1.75, 0.0515], [1.8, 0.0472], [1.85, 0.0429], [1.9, 0.0343], [1.95, 0.03], [2.0, 0.0258]],
-    "txdot": [[0.8, 0.799], [0.85, 0.7253], [0.9, 0.6355], [0.95, 0.5605], [1.0, 0.4894], [1.05, 0.4007], [1.1, 0.3034], [1.15, 0.2285], [1.2, 0.1648], [1.25, 0.1336], [1.3, 0.1011], [1.35, 0.0737], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0312], [1.6, 0.025], [1.65, 0.0225], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
+    "municipal": [[0.8, 0.7627], [0.85, 0.678], [0.9, 0.5763], [0.95, 0.4831], [1.0, 0.411], [1.05, 0.3432], [1.1, 0.2839], [1.15, 0.2542], [1.2, 0.1949], [1.25, 0.161], [1.3, 0.1229], [1.35, 0.1144], [1.4, 0.1017], [1.45, 0.089], [1.5, 0.089], [1.55, 0.0763], [1.6, 0.0763], [1.65, 0.0678], [1.7, 0.0678], [1.75, 0.0551], [1.8, 0.0508], [1.85, 0.0508], [1.9, 0.0381], [1.95, 0.0381], [2.0, 0.0339]],
+    "txdot": [[0.8, 0.8005], [0.85, 0.7257], [0.9, 0.6372], [0.95, 0.5611], [1.0, 0.49], [1.05, 0.4015], [1.1, 0.3042], [1.15, 0.2307], [1.2, 0.1646], [1.25, 0.1334], [1.3, 0.101], [1.35, 0.0736], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0249], [1.65, 0.0224], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -1430,7 +1432,7 @@ class ProductionEngine:
         return out
 
     def classify_one(self, description, unit_raw, family_override="",
-                     market="municipal"):
+                     market="municipal", quantity=None, check_price=True):
         """The parser's classification of one line (plus the user's family
         override), and what the estimator will make of it."""
         E = _E()
@@ -1476,7 +1478,45 @@ class ProductionEngine:
         if fam in ("other", "needs_review", ""):
             issues.append("no item type matched (unclassified)")
         c["issues"] = issues
+        c["needs_price"] = (self.needs_price(c, description, market, quantity)
+                            if check_price else None)
         return c
+
+    def needs_price(self, c, description, market, quantity=None):
+        """Why the model will not price a classified line, so that the page
+        asks for your price before estimating (owner, 2026-11-29: not-covered
+        and unpriced lines are the same thing -- left out of the model, priced
+        by you): "not_covered" (a specialty item), "no_unit", "lump_sum" (the
+        model prices no lump sums; mobilization keeps its percentage), or
+        "no_history" (no reference price for this item type and unit, read
+        with the estimator's own tiers); None when the model prices it."""
+        E = _E()
+        fam, unit, dn = c.get("family") or "", c.get("unit") or "", c.get("desc_norm") or ""
+        if c.get("coverage_class"):
+            return "not_covered"
+        if not unit:
+            return "no_unit"
+        if fam == "mobilization" or c.get("lowconf_class") == "mobilization":
+            return None
+        if E.scope_lump_sum(fam, unit, dn):
+            return "lump_sum"
+        if c.get("owner_set_like"):
+            return None                       # the owner's amount, asked for apart
+        try:
+            tab = self.tab
+            ptab = (E._MuniView(tab) if (getattr(E, "MUNI_CELLS", False)
+                                         and market == "municipal"
+                                         and getattr(tab, "ref_m", None) is not None)
+                    else tab)
+            q = _f(quantity)
+            r = E.item_market_price(ptab, fam, unit, q if q and q > 0 else 1.0,
+                                    c.get("size_bucket") or "",
+                                    str(_dt.date.today().year), market,
+                                    str(description or ""), _f(c.get("size_in")))
+        except Exception:                     # never block a line on an error
+            return None
+        p = _f((r or {}).get("price"))
+        return None if (p and p > 0) else "no_history"
 
     def classify(self, lines, market="municipal"):
         _E()
@@ -1486,7 +1526,8 @@ class ProductionEngine:
         with self._lock:
             for ln in lines or []:
                 c = self.classify_one(ln.get("description"), ln.get("unit"),
-                                      ln.get("family"), market)
+                                      ln.get("family"), market,
+                                      ln.get("quantity"))
                 c["row_id"] = ln.get("row_id")
                 c["import_amount"] = self.import_amount(
                     c, ln.get("file_amount"), ln.get("file_unit_price"),
@@ -1752,7 +1793,7 @@ class ProductionEngine:
         for i, it in enumerate(raw):
             desc = str(it.get("description") or "").strip()[:MAX_DESC_CHARS]
             c = self.classify_one(desc, it.get("unit"), it.get("family"),
-                                  market)
+                                  market, check_price=False)
             c["row_id"] = str(it.get("row_id") or "r%d" % (i + 1))
             quantity = _f(it.get("quantity"), 0.0)
             if upstream.takeoff_unit(it.get("unit")) == "100 LF":
@@ -2054,22 +2095,17 @@ class ProductionEngine:
             else:
                 why = "see the estimator notes"
             add("severe", "no_estimate", "No estimate: %s." % why)
-        unp = [ln for ln in lines if ln["status"] == "unpriced"]
-        if unp and el is not None:
-            add("severe", "lines_unpriced",
-                "%d line%s could not be priced and %s left out of the model totals."
-                % (len(unp), "" if len(unp) == 1 else "s",
-                   "is" if len(unp) == 1 else "are"),
-                "Price %s yourself in the OPCC worksheet." % ("it" if len(unp) == 1 else "them"),
-                [name(ln) for ln in unp])
-        if nc["n"] and not nc["as_a_whole"]:
-            add("caution", "not_covered",
-                "%d line%s no bid history and %s left out of the model totals."
-                % (nc["n"], " has" if nc["n"] == 1 else "s have",
-                   "is" if nc["n"] == 1 else "are"),
-                "Add a vendor quote, or your own price in the OPCC worksheet.",
-                [(l.get("description") or l.get("item_no") or "a line")[:60]
-                 for l in nc["lines"]])
+        # one alert for the lines the model leaves to you (owner, 2026-11-29:
+        # not covered and not priced are the same thing); the page names only
+        # the ones still without your price (`rows`)
+        yp = [ln for ln in lines if ln["status"] in ("unpriced", "not_covered")]
+        if yp and el is not None and not nc["as_a_whole"]:
+            add("caution", "your_price",
+                "%d line%s left to your price: the model does not price %s."
+                % (len(yp), " is" if len(yp) == 1 else "s are",
+                   "it" if len(yp) == 1 else "them"),
+                "Enter your price in Pricing inputs or the OPCC worksheet.",
+                [name(ln) for ln in yp], rows=[ln["row_id"] for ln in yp])
         uc = [ln for ln in lines if ln["status"] == "priced"
               and ln["evidence"]["usable"] == "unclassified"]
         if uc:
@@ -2224,13 +2260,16 @@ class ProductionEngine:
         n = _f(t.get("n_projects"))
         ev = (" · %d earlier project%s" % (n, "" if n == 1 else "s")) if n else ""
         warns = []
+        # one category for the lines the model leaves to you (owner,
+        # 2026-11-29): not covered and not priced read the same
         if status == "not_covered":
-            basis = ("Not covered (%s): no comparable bid history; get a "
-                     "vendor quote" % (c["coverage_label"] or "specialty"))
+            basis = ("Your price: %s, too little comparable bid history (a "
+                     "vendor quote or your own number)"
+                     % (c["coverage_label"] or "a specialty item"))
             if t.get("quote"):
-                basis += " -- quote taken at face value"
+                basis += " -- taken at face value"
         elif status == "not_covered_whole":
-            basis = "Not priced: the schedule as a whole is not covered"
+            basis = "Your price: the schedule as a whole is not covered"
         elif status == "owner_set":
             ap = it.get("amount_from_pct")
             basis = ("Contingency: %g%% of the subtotal (%s), below it at "
@@ -2278,7 +2317,7 @@ class ProductionEngine:
                      % (100 * (t.get("mobilization_ratio") or 0)))
         else:
             first = (t.get("why") or ["no reference cell"])[0]
-            basis = "Not priced: %s" % plain_why(first)
+            basis = "Your price: the model does not price this line (%s)" % plain_why(first)
         u = str(t.get("usable") or "")
         if status == "priced":
             if u == "unclassified":
@@ -2327,8 +2366,8 @@ class ProductionEngine:
                 warns.append({"level": "severe",
                               "text": "no quantity: not priced"})
             else:
-                warns.append({"level": "severe",
-                              "text": "not priced: the total leaves it out"})
+                warns.append({"level": "info",
+                              "text": "your price needed: the model leaves this line to you"})
         if c["lowconf_class"] and status == "priced":
             warns.append({"level": "info",
                           "text": "Low confidence. Review the worksheet price."})
@@ -2382,9 +2421,12 @@ class ProductionEngine:
         fT = (r.get("discount") or {}).get("f") or 1.0
         D = cm.get("date")
         keys, kidx, rec_lines, rows = [], {}, [], []
+        np_out = getattr(E, "NO_PRICE_OUT", False)
         for i, t in enumerate(trace):
             if t.get("uncovered"):
                 continue
+            if np_out and not (t.get("price") or t.get("fixed_amount")):
+                continue      # NO_PRICE_OUT (owner, 2026-11-29): as _cmp_call
             it = items[i]
             qv = _f(it.get("quantity"), 0.0) or 0.0
             k = (it.get("family") or "", it.get("unit") or "",
@@ -2921,12 +2963,13 @@ class ProductionEngine:
                 % money(t["fixed_amount"])))
         if status in ("not_covered", "not_covered_whole"):
             return dict(base, special="not_covered", text=(
-                "Not covered: %s has almost no comparable bid history, so it "
-                "is not priced and is left out of the model totals. Get a vendor quote."
-                % (c.get("coverage_label") or "this specialty item")))
+                "Your price: %s has almost no comparable bid history, so the model "
+                "does not price it. Your number (a vendor quote or your own) is used "
+                "at face value." % (c.get("coverage_label") or "this specialty item")))
         if status == "unpriced":
             return dict(base, special="unpriced", text=(
-                "Not priced: %s. The totals leave this line out."
+                "Your price: the model does not price this line (%s). Your number "
+                "is used at face value."
                 % plain_why((t.get("why") or ["no reference cell"])[0])))
         pk = t.get("price_key")
         p50_unit = (t["price"] * s50) if s50 else None
