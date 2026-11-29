@@ -1476,3 +1476,34 @@ project-balanced median absolute unit errors were both 40.00%. This separate
 unit statistic does not measure complete project accuracy. The comparison
 did not justify adoption. The official opening and aggregate result were
 logged. No reserved outcome was used to fit or select either version.
+
+### Result of the separate project risk allowance
+
+The bottom-up risk trial reused the strict-first median control. It calculated
+risk allowances after summing its covered non-LS P50 pay positions. For each
+earlier complete development letting, the ratio was the original low
+contractor's same-scope subtotal divided by the issued P50 subtotal. Eligibility
+also required evidence of when the actual bidder columns were public. A
+recurrence test used the earlier of forecast issuance and opening as its
+information cutoff.
+
+Of 33 initially screened originals, 28 belonged to development. Four remained
+external benchmarks, and one was a reserved contract under a source alias.
+Neither group entered fitting. Of the 28, 23 lacked an eligible forecast rate
+and four had unresolved or unverified original scope evidence. One met all
+training conditions. The preregistered ten-project minimum therefore left
+both risk levels unavailable. The implementation preserved all P50 rates
+across 3,186 forecast rows on the reserved test.
+
+All 59 reserved projects were reviewed. One had a complete comparable P50,
+32.63% above the actual on identical eligible lines. That project's risk
+recommendations were held for insufficient prior complete lettings. Another
+41 had a missing eligible forecast subtotal and 17 had unresolved original
+opening dates, base scopes, or payment positions. No risk-adjusted P70 or
+P80 amount could be compared, so their error and not-under rates are
+unavailable. The evidence does not support deployment. Improving complete
+unit-price coverage is necessary to measure and calibrate a project allowance.
+
+The control observation digest was b43558ce42b4725a0b70f5e6efcfc4e1f4340c3ebfc29141a04bdedd5b643320.
+The chronological development seal was 369f2c240e538ce668a04db5c5be907d306e3fbf459a974662a8fbe4822119ba.
+The reserved aggregate receipt was fc47d2a9baa2ac22b33666ae56896fd865e5c832fc971cdd1ae5ca420423c4d9.
