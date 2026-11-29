@@ -91,6 +91,16 @@ DERIVED = {
         "txdot_published_only",
     "txdot_project_totals.csv": "TxDOT public bid data (bid totals)",
     "txdot_archive_project_totals.csv": "TxDOT public bid archive (totals)",
+    # round 30-31 (2026-11-29): written by calibrate_forward(write=True) from
+    # the external price pool (_reference_pool keeps source_set == 'external')
+    "competition_discount_eligible.csv": "calibrate_forward: low / median of "
+        "the bidders' eligible-line subtotals by bidder count, from the "
+        "external price pool's lettings",
+    "index_eligible.csv": "calibrate_forward: the escalation arms on eligible "
+        "rows of master_panel with source_set == 'external' (TxDOT rows are "
+        "all external)",
+    "estimator_tier_factors.csv": "calibrate_forward: per-tier ln(median bid "
+        "/ our price) over the forward-scored external lettings",
 }
 EMPLOYER_STAND_IN = "Design Engineer"
 STAND_INS = ["redacted", "withheld", "omitted", "removed", "elided", "masked"]
