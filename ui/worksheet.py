@@ -832,7 +832,7 @@ def _summary_page(sh, result: dict, ws: dict, t: dict):
     if t["owner_set"]:
         row("of which owner-set allowances", t["owner_set"], indent=2)
     if t["quotes"]:
-        row("of which vendor quotes", t["quotes"], indent=2)
+        row("of which quotes or assumptions for not-covered items", t["quotes"], indent=2)
     for l, w, a in t["below"]:
         row(_below_label(l), a)
     if show_extra(t):
@@ -1009,7 +1009,7 @@ def sections(result: dict, ws: dict, refs: Optional[dict]) -> list:
         # subtotal, then the contingency below it, then the total
         ["Subtotal (your line amounts)", _m(t["subtotal"])],
         ["  of which owner-set allowances", _m(t["owner_set"])],
-        ["  of which vendor quotes", _m(t["quotes"])],
+        ["  of which quotes or assumptions for not-covered items", _m(t["quotes"])],
     ]
     for l, w, a in t["below"]:
         pct = share_pct(l)

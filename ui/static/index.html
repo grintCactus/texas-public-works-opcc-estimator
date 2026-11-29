@@ -124,6 +124,7 @@
   <div class="gridhead" id="grid-head" hidden>
     <span class="hint" id="review-count"></span>
     <span class="hint">Review each classification. Select <b>Change</b> to correct it.</span>
+    <div class="legend-heading" id="takeoff-price-hint" role="status"></div>
     <div class="legend-heading" id="grid-legend-heading" hidden>What the colors mean</div>
     <ul class="legend" id="grid-legend" aria-labelledby="grid-legend-heading"></ul>
     <div class="legend-note">An item without a warning still needs review; it is not a high-confidence rating.</div>
@@ -138,7 +139,7 @@
           <th style="width:70px">Unit</th>
           <th style="width:100px" class="num">Quantity</th>
           <th style="width:330px">Classification <span class="thnote">item type &middot; size</span></th>
-          <th style="width:130px" class="num" title="Owner-set money (allowance, contingency, force account): the owner's amount, taken at face value and not discounted">Owner-set $</th>
+          <th style="width:130px" class="num" title="Review amounts and percentages here. Fill in flagged items under Pricing inputs.">Line amount</th>
           <th style="width:96px"></th>
         </tr>
       </thead>
@@ -199,14 +200,6 @@
         </label>
         <div id="discount-preview"></div>
       </div>
-      <div id="ownerset-fields" hidden>
-        <div class="lab-like">Owner-set amounts <span class="dim">(allowances, contingencies, force accounts)</span></div>
-        <div id="ownerset-box" class="quotes"></div>
-      </div>
-      <div id="quote-fields" hidden>
-        <div class="lab-like">Vendor quotes for not-covered lines</div>
-        <div id="quotes-box" class="quotes"></div>
-      </div>
     </div>
     <div class="hr"></div>
     <label class="field" for="in-contingency">
@@ -221,8 +214,12 @@
       </select>
       <span class="sub" id="contingency-note">Added to the worksheet subtotal.</span>
     </label>
+    <section id="pricing-inputs" aria-labelledby="pricing-inputs-title" hidden>
+      <h3 id="pricing-inputs-title">Pricing inputs</h3>
+      <div id="pricing-rows"></div>
+    </section>
     <div class="row-actions">
-      <button class="btn primary big" id="btn-estimate" disabled>Estimate</button>
+      <button class="btn primary big" id="btn-estimate" aria-describedby="estimate-hint" disabled>Estimate</button>
       <span class="muted-note" id="estimate-hint"></span>
     </div>
   </div>
@@ -231,7 +228,8 @@
 <!-- ========================================================== RESULTS -->
 <section id="sec-results" hidden>
   <div class="stale" id="stale-banner" hidden>
-    Inputs changed since this estimate. <button class="btn sm primary" id="btn-reestimate">Re-estimate</button>
+    Inputs changed since this estimate. <button class="btn sm primary" id="btn-reestimate" aria-describedby="reestimate-hint">Re-estimate</button>
+    <span id="reestimate-hint"></span>
   </div>
   <div class="panel">
     <h2><span class="secnum">3</span>Estimate <span class="hint" id="result-sub"></span></h2>
@@ -259,7 +257,7 @@
           <select id="ws-round">
             <option value="up">Up to a round number</option>
             <option value="nearest">To the nearest round number</option>
-            <option value="off">Cents only</option>
+            <option value="off">Off (exact)</option>
           </select></label>
       </div>
       <div class="hintline" id="ws-hint" role="note" hidden>
@@ -279,7 +277,7 @@
             <th style="width:11%" class="num" title="Range of the recent projects&rsquo; bidder medians, adjusted to the bid year">Recent bid range</th>
             <th style="width:9%">Model accuracy</th>
             <th style="width:9.5%">Your $/unit</th>
-            <th style="width:12.5%" title="Where your unit price comes from: recent matching bid medians by default; pick another reference here">Reference</th>
+            <th style="width:12.5%" title="Use the selected model or choose a historical price for this item">Reference</th>
             <th style="width:9%" class="num">Your amount</th>
             <th style="width:6.5%">Note</th>
           </tr>
@@ -292,14 +290,6 @@
   <div class="panel" id="p-similar">
     <h2>Similar past projects <span class="hint" id="sim-sub"></span></h2>
     <div class="body" id="r-similar"></div>
-  </div>
-  <div class="panel" id="p-notcovered">
-    <h2>Not covered &mdash; get a vendor quote <span class="hint" id="nc-sub"></span></h2>
-    <div class="body" id="r-notcovered"></div>
-  </div>
-  <div class="panel" id="p-lowconf">
-    <h2>Low confidence <span class="hint">mobilization and general-condition lump sums</span></h2>
-    <div class="body" id="r-lowconf"></div>
   </div>
   <details class="panel supporting-result">
     <summary>Competition and bidder discount</summary>

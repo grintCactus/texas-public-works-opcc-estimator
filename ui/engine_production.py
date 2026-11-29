@@ -2268,8 +2268,7 @@ class ProductionEngine:
                               "text": "not priced: the total leaves it out"})
         if c["lowconf_class"] and status == "priced":
             warns.append({"level": "info",
-                          "text": "low confidence: see the low-confidence "
-                                  "panel"})
+                          "text": "Low confidence. Review the worksheet price."})
         if c["family"] in ("other", "needs_review", "") and status == "priced":
             warns.append({"level": "caution",
                           "text": "unclassified: no item type "

@@ -119,7 +119,14 @@ class PageInteractions(unittest.TestCase):
             cls.proc.terminate()
             cls.proc.wait(timeout=30)
 
-    def takeoff_page(self, engine, width=1280, height=900, extra=()):
+    def enter_pricing_assumption(self, page, row, value):
+        field = page.locator(f'#pricing-inputs [data-pricing-row="{row}"]').locator(
+            'input[data-fk^="a:"], input[data-fk^="q:"]')
+        field.fill(str(value))
+        field.press("Tab")
+        page.wait_for_function("() => afterQueue.length === 0")
+
+    def takeoff_page(self, engine, width=1280, height=900, extra=(), fill_assumptions=True):
         browser = getattr(self.pw, engine).launch()
         self.addCleanup(browser.close)
         page = browser.new_page(viewport={"width": width, "height": height})
@@ -133,6 +140,13 @@ class PageInteractions(unittest.TestCase):
                           "\n".join(extra))
         page.click("#btn-parse-text")
         page.wait_for_function("n => S.lines.length === n && S.lines.every(l => l.cls)", arg=9 + len(extra))
+        if fill_assumptions:
+            for row, value in (("r2", 5000), ("r9", 3000)):
+                self.enter_pricing_assumption(page, row, value)
+            for n in range(10, 10 + len(extra)):
+                row = page.locator(f'#pricing-inputs [data-pricing-row="r{n}"]')
+                if row.locator('input[data-fk^="a:"], input[data-fk^="q:"]').count():
+                    self.enter_pricing_assumption(page, f"r{n}", 900)
         return page, errors
 
     def estimate_page(self, engine, width=1280, height=900, extra=()):
@@ -152,11 +166,75 @@ class PageInteractions(unittest.TestCase):
         # A field commits its value before the queued worksheet redraw.
         page.wait_for_function("() => afterQueue.length === 0")
         worksheet = page.inner_text("#ws-totals .yours .big")
-        self.assertEqual(page.inner_text('#r-headline [data-basis="history"] .big'), worksheet)
         self.assertEqual(page.inner_text("#result-foot tr.wstotal td.money"), worksheet)
         if expected is not None:
             self.assertAlmostEqual(float(worksheet.replace("$", "").replace(",", "")),
                                    expected, delta=0.5)
+
+    def test_pricing_inputs_follow_the_takeoff_and_gate_estimate(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                page, errors = self.takeoff_page(engine, fill_assumptions=False)
+                estimate = page.locator("#btn-estimate")
+                inputs = page.locator("#pricing-inputs")
+                for badge, label in (("lowc", "Low confidence"), ("unc", "Not covered")):
+                    entry = page.locator("#grid-legend li").filter(
+                        has=page.locator(f".badge.{badge}"))
+                    self.assertTrue(entry.is_visible())
+                    self.assertEqual(entry.locator(".badge").inner_text(), label)
+                    self.assertIn("Pricing inputs", entry.locator(".legend-meaning").inner_text())
+                self.assertTrue(inputs.evaluate("""box => Boolean(
+                    box.compareDocumentPosition(document.querySelector('#btn-estimate')) &
+                    Node.DOCUMENT_POSITION_FOLLOWING)"""))
+                def listed_rows():
+                    return inputs.locator("[data-pricing-row]").evaluate_all(
+                        "rows => rows.map(row => row.dataset.pricingRow)")
+                self.assertEqual(listed_rows(), ["r1", "r2", "r9"])
+                for row_id in ("r1", "r2", "r9"):
+                    cell = page.locator(f'#review-body tr[data-row="{row_id}"] td').nth(6)
+                    self.assertEqual(cell.locator('input:not([readonly]):not([disabled]), select').count(), 0)
+                page.focus('#review-body tr[data-row="r2"] [data-col="description"]')
+                page.keyboard.press("Alt+ArrowUp")
+                page.wait_for_function("() => afterQueue.length === 0")
+                self.assertEqual(listed_rows(), ["r2", "r1", "r9"])
+                requests = []
+                page.on("request", lambda r: requests.append(r.url)
+                        if r.url.endswith("/api/estimate") else None)
+                self.assertTrue(estimate.is_disabled())
+                self.enter_pricing_assumption(page, "r2", 5000)
+                self.assertTrue(estimate.is_disabled())
+
+                pump = page.locator('#review-body tr[data-row="r9"]')
+                include = pump.get_by_role("checkbox")
+                include.uncheck()
+                page.wait_for_function("() => afterQueue.length === 0")
+                self.assertEqual(listed_rows(), ["r2", "r1"])
+                self.assertTrue(estimate.is_enabled())
+                include.check()
+                page.wait_for_function("() => afterQueue.length === 0")
+                self.assertEqual(listed_rows(), ["r2", "r1", "r9"])
+                self.assertTrue(estimate.is_disabled())
+                for invalid in ("0", "-5", "TBD"):
+                    self.enter_pricing_assumption(page, "r9", invalid)
+                    self.assertTrue(estimate.is_disabled())
+                page.evaluate("() => runEstimate()")
+                self.assertEqual(requests, [])
+                self.enter_pricing_assumption(page, "r9", 3000)
+                self.assertTrue(estimate.is_enabled())
+                self.enter_pricing_assumption(page, "r2", "")
+                self.assertTrue(estimate.is_disabled())
+                self.enter_pricing_assumption(page, "r2", 5000)
+                estimate.click()
+                page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
+                self.assertEqual(len(requests), 1)
+                rows = {l["row_id"]: l for l in page.evaluate("() => wsDoc().worksheet.lines")}
+                self.assertEqual([rows[k]["your_amount"] for k in ("r2", "r9")], [5000, 3000])
+                self.assertEqual([rows[k]["src"] for k in ("r2", "r9")], ["you", "quote"])
+                request = {l["row_id"]: l for l in page.evaluate("() => S.resultReq.items")}
+                for k in ("r1", "r2"):
+                    self.assertIsNone(request[k].get("amount"))
+                    self.assertIsNone(request[k].get("amount_pct"))
+                self.assertEqual(errors, [])
 
     def test_phone_rows_keep_review_price_and_amount_in_view(self):
         for engine in self.engines:
@@ -176,6 +254,55 @@ class PageInteractions(unittest.TestCase):
                     self.assertTrue(page.locator('#result-body tr.st-priced input.yourp').first.is_visible())
                 self.assertEqual(errors, [])
 
+    def test_mobilization_uses_a_share_of_other_work_until_manually_priced(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                page, errors = self.takeoff_page(
+                    engine, extra=["110\tOwner's Contingency Allowance\tLS\t1",
+                                   "111\tPhase 2 Mobilization\tLS\t1"])
+                selector = page.locator('#pricing-inputs [data-fk="o:r1:mobilization_pct"]')
+                self.assertEqual(selector.input_value(), "5")
+                self.assertEqual(selector.locator("option").evaluate_all("opts => opts.map(o => o.value)"),
+                                 [str(n) for n in range(4, 16)])
+                page.click("#btn-estimate")
+                page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
+
+                def assert_share(rate):
+                    rows = {l["row_id"]: l["your_amount"] for l in
+                            page.evaluate("() => wsDoc().worksheet.lines")}
+                    self.assertGreater(rows["r10"], 0)  # Schedule contingency sits below the subtotal.
+                    other_work = sum(rows[f"r{n}"] for n in range(2, 10))
+                    self.assertAlmostEqual(rows["r1"], other_work * rate, delta=0.01)
+                    self.assertAlmostEqual(rows["r11"], other_work * 0.05, delta=0.01)
+                    return rows["r1"]
+
+                p70_amount = assert_share(0.05)
+                page.select_option("#in-contingency", "15")
+                page.wait_for_function("() => afterQueue.length === 0")
+                self.assertEqual(assert_share(0.05), p70_amount)
+                page.click('#r-headline [data-basis="p50"]')
+                self.assertLess(assert_share(0.05), p70_amount)
+
+                selector.select_option("15")
+                page.wait_for_function("() => afterQueue.length === 0")
+                with page.expect_response(lambda r: r.url.endswith("/api/estimate")) as estimate:
+                    page.click("#btn-estimate")
+                estimate.value.finished()
+                page.wait_for_function("() => !S.stale && S.ws.refsReq === S.resultReq", timeout=90000)
+                assert_share(0.15)
+
+                unit = page.locator('tr[data-line="r1"] input.yourp')
+                unit.fill("30000")
+                unit.press("Tab")
+                for basis in ("p70", "p50"):
+                    page.click(f'#r-headline [data-basis="{basis}"]')
+                    rows = {l["row_id"]: l for l in page.evaluate("() => wsDoc().worksheet.lines")}
+                    line = rows["r1"]
+                    self.assertEqual((line["src"], line["your_amount"]), ("you", 30000))
+                    other_work = sum(rows[f"r{n}"]["your_amount"] for n in range(2, 10))
+                    self.assertAlmostEqual(rows["r11"]["your_amount"], other_work * 0.05, delta=0.01)
+                self.assertEqual(errors, [])
+
     def test_invalid_bidder_counts_do_not_change_the_estimate(self):
         """A typed count must never be truncated or silently replaced by auto."""
         for engine in self.engines:
@@ -192,7 +319,7 @@ class PageInteractions(unittest.TestCase):
                         self.assertEqual(page.get_attribute("#in-bidders", "aria-invalid"), "true")
                         self.assertIn("whole number", page.inner_text("#bidders-hint"))
                         self.assertIn("whole number", page.inner_text("#estimate-hint"))
-                        page.click("#btn-reestimate")
+                        page.locator("#btn-reestimate").evaluate("button => button.click()")
                         self.assertEqual(page.evaluate("() => S.result.headline"), before)
                 self.assertEqual(requests, [])
                 page.fill("#in-bidders", "4")
@@ -266,8 +393,8 @@ class PageInteractions(unittest.TestCase):
                         self.assertIn(page.evaluate("v => rate(v)", value), summary.inner_text())
                 else:
                     self.assertIn(history["reason"], summary.inner_text())
-                page.click('#r-headline button[data-basis="p70"]')
-                page.wait_for_selector('#r-headline button[data-basis="p70"][aria-pressed="true"]')
+                page.click('#r-headline button[data-basis="p50"]')
+                page.wait_for_selector('#r-headline button[data-basis="p50"][aria-pressed="true"]')
                 self.assertTrue(recent.is_visible())
                 self.assertEqual(projects.count(), len(history.get("references", [])))
                 page.click(row + " td:nth-child(3)")          # the quantity cell
@@ -282,16 +409,17 @@ class PageInteractions(unittest.TestCase):
                 row = 'tr[data-line="r4"]'
                 page.click(row + " input.yourp")
                 page.click(row + " input.note")
-                page.select_option(row + " select.pick", "model_p70")
+                page.select_option(row + " select.pick", "ref_median")
                 self.assertEqual(self.expanded(page, "r4"), "false")
-                page.wait_for_function("sel => document.querySelector(sel).value !== ''", arg=row + " input.yourp")
+                page.wait_for_function("() => afterQueue.length === 0")
                 picked = page.input_value(row + " input.yourp")
                 self.assertGreater(float(picked.replace(",", "")), 0)
-                for basis in ("p50", "history"):
+                for basis in ("p50", "p70"):
                     page.click(f'#r-headline button[data-basis="{basis}"]')
                     page.wait_for_selector(f'#r-headline button[data-basis="{basis}"][aria-pressed="true"]')
+                    page.wait_for_function("() => afterQueue.length === 0")
                     self.assertEqual(page.input_value(row + " input.yourp"), picked)
-                    self.assertEqual(page.input_value(row + " select.pick"), "model_p70")
+                    self.assertEqual(page.input_value(row + " select.pick"), "ref_median")
                 page.fill(row + " input.note", "checked with the vendor")
                 page.keyboard.press("Enter")       # Enter in a field: no toggle
                 self.assertEqual(self.expanded(page, "r4"), "false")
@@ -299,8 +427,8 @@ class PageInteractions(unittest.TestCase):
 
     def test_the_reference_column_shows_and_changes_the_source(self):
         """2026-11-21 (user): a column of its own, "Reference", says where each
-        unit price comes from. It starts on the approved recent median when
-        available, short enough to read whole; picking another there
+        unit price comes from. It starts on the selected model price,
+        short enough to read whole; picking another reference there
         changes the price, which flashes; a price rounded from its source
         says so; a price you type reads "your price"."""
         for engine in self.engines:
@@ -311,12 +439,8 @@ class PageInteractions(unittest.TestCase):
                 sel = row + " td.refcell select.pick"
                 shown = lambda: page.evaluate("s => { const e = document.querySelector(s); "
                                               "return e.options[e.selectedIndex].text; }", sel)
-                hp = page.evaluate("() => S.ws.refs.r3.history_price")
-                if hp["status"] == "available":
-                    self.assertTrue(shown().startswith("Recent bid median"), shown())
-                else:
-                    self.assertEqual(page.input_value(row + " input.yourp"), "")
-                self.assertTrue(page.evaluate("() => Object.values(S.ws.lines).every(w => w.src !== 'model')"))
+                self.assertIn("P70", shown())
+                self.assertEqual(page.evaluate("() => S.ws.lines.r3.src"), "model")
                 want = page.evaluate("() => S.ws.refs && S.ws.refs.r3 && S.ws.refs.r3.range.median")
                 page.select_option(sel, "ref_median")
                 page.wait_for_timeout(300)
@@ -334,32 +458,26 @@ class PageInteractions(unittest.TestCase):
 
     def test_opcc_conventions_on_the_worksheet(self):
         """Automatic prices round up by default; optional rounding still works;
-        mobilization and temporary erosion control are the engineer's to
-        fill in; the references show the average bid. P50/P70 guidance
+        the erosion-control assumption carries into the worksheet and
+        the references show the average bid. P50/P70 guidance
         opens in the User Manual without losing the worksheet."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
                 self.assertEqual(page.input_value("#ws-round"), "up")
                 for k in ("r3", "r4", "r7"):
-                    hp = page.evaluate("k => S.ws.refs[k].history_price", k)
                     value = page.input_value('tr[data-line="%s"] input.yourp' % k)
-                    if hp["status"] == "available":
-                        want = page.evaluate("v => nicePrice(v, 'up')", hp["unit_price"])
-                        self.assertEqual(float(value), want)
-                        self.assertEqual(hp["n_projects"], 3)
-                    else:
-                        self.assertEqual(value, "")
+                    want = page.evaluate("""k => nicePrice(S.result.lines.find(l => l.row_id === k).unit_price_p50
+                        * S.result.headline.p70_multiplier, 'up')""", k)
+                    self.assertEqual(float(value), want)
                 self.assertEqual(page.evaluate("() => [nicePrice(48, 'up'), nicePrice(137.2, 'up'), "
                                                "nicePrice(2022, 'nearest'), nicePrice(37585, 'up'), "
                                                "nicePrice(6.07, 'up'), nicePrice(41.3, 'off')]"),
                                  [50, 140, 2000, 38000, 6.5, 41.3])
-                # mobilization (r1) and temporary erosion control (r2): blank
-                for k in ("r1", "r2"):
-                    self.assertEqual(page.input_value('tr[data-line="%s"] input.yourp' % k), "")
-                    self.assertEqual(page.get_attribute('tr[data-line="%s"] input.yourp' % k,
-                                                        "placeholder").lower(), "engineer input")
-                    self.assertIn("engineer input", page.inner_text('tr[data-line="%s"]' % k).lower())
+                # Engineer and vendor amounts entered before Estimate carry into the worksheet.
+                amounts = {l["row_id"]: l["your_amount"] for l in
+                           page.evaluate("() => wsDoc().worksheet.lines")}
+                self.assertEqual([amounts["r2"], amounts["r9"]], [5000, 3000])
                 # the references show the average bid
                 page.click('tr[data-line="r3"] td:nth-child(2)')
                 page.wait_for_selector('[data-refs="r3"][data-loaded="1"]', timeout=30000)
@@ -401,7 +519,11 @@ class PageInteractions(unittest.TestCase):
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
                 k = page.evaluate("() => S.result.lines.find(l => l.status === 'not_covered').row_id")
-                self.assertTrue(page.locator('#r-warnings [data-ack="not_covered"]').is_visible())
+                self.assertEqual(page.locator('#r-warnings [data-ack="not_covered"]').count(), 0)
+                quote = page.locator(f'#pricing-inputs input[data-fk="q:{k}"]')
+                quote.fill("")
+                quote.press("Tab")
+                page.locator('#r-warnings [data-ack="not_covered"]').wait_for()
                 self.assertIn("no bid history", page.inner_text("#r-warnings"))
                 self.assertEqual(page.evaluate("k => wsJudgment(S.result.lines.find(l => l.row_id === k))", k),
                                  ["not covered"])
@@ -411,7 +533,7 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_timeout(400)
                 self.assertEqual(page.locator('#r-warnings [data-ack="not_covered"]').count(), 0)
                 self.assertNotIn("no bid history", page.inner_text("#r-warnings"))
-                self.assertIn("$90,000", page.inner_text("#r-notcovered"))
+                self.assertEqual(float(quote.input_value().replace(",", "")), 90000)
                 self.assertEqual(page.evaluate("k => wsJudgment(S.result.lines.find(l => l.row_id === k))", k), [])
                 self.assertEqual(errors, [])
 
@@ -423,34 +545,38 @@ class PageInteractions(unittest.TestCase):
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
                 k = page.evaluate("() => S.result.lines.find(l => l.status === 'not_covered').row_id")
-                badge = 'tr[data-line="%s"] .badge.unc.hashint' % k
-                self.assertFalse(page.is_visible("#hint-pop"))
-                page.hover(badge)
-                page.wait_for_selector("#hint-pop:not([hidden])")
-                text = page.inner_text("#hint-pop")
-                self.assertIn("Past public bids", text)
-                self.assertIn("not in P50 / P70", text)
-                self.assertIn("per EA", text)
-                page.mouse.move(5, 5)
-                self.assertFalse(page.is_visible("#hint-pop"))
-                page.click(badge)                    # a tap: the box, no toggle
-                self.assertTrue(page.is_visible("#hint-pop"))
-                self.assertEqual(self.expanded(page, k), "false")
+                row = page.locator(f'tr[data-line="{k}"]')
+                for amount_entered, label in ((True, "Not covered · your number in"),
+                                              (False, "Not covered: amount required")):
+                    if not amount_entered:
+                        self.enter_pricing_assumption(page, k, "")
+                    badge = row.get_by_text(label, exact=True)
+                    badge.wait_for()
+                    self.assertFalse(page.is_visible("#hint-pop"))
+                    badge.hover()
+                    page.wait_for_selector("#hint-pop:not([hidden])")
+                    text = page.inner_text("#hint-pop")
+                    self.assertIn("Past public bids", text)
+                    self.assertIn("not in P50 / P70", text)
+                    self.assertIn("per EA", text)
+                    page.mouse.move(5, 5)
+                    self.assertFalse(page.is_visible("#hint-pop"))
+                    badge.click()                    # a tap: the box, no toggle
+                    self.assertTrue(page.is_visible("#hint-pop"))
+                    self.assertEqual(self.expanded(page, k), "false")
+                    page.mouse.move(5, 5)
                 self.assertEqual(errors, [])
 
     def test_a_not_covered_line_has_one_number(self):
-        """2026-11-21 (user): the vendor quote under Project details, the
-        line's amount cell in the takeoff and its price on the worksheet are
-        one number: typing in any of them changes the others, with no new
-        estimate (P50 / P80 leave the line out)."""
+        """The quote entered before Estimate and the worksheet unit price stay in sync."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
                 k = page.evaluate("() => S.result.lines.find(l => l.status === 'not_covered').row_id")
                 q = page.evaluate("k => S.result.lines.find(l => l.row_id === k).quantity", k)
                 ws_in = 'tr[data-line="%s"] input.yourp' % k
-                pd_in = '#quotes-box input[data-fk="q:%s"]' % k
-                tk_in = '#review-table input[data-fk="g:%s:quote"]' % k
+                pd_in = '#pricing-inputs input[data-fk="q:%s"]' % k
+                amount_cell = page.locator(f'#review-body tr[data-row="{k}"] td').nth(6)
                 num = lambda sel: float(page.input_value(sel).replace(",", "") or "nan")
                 # the worksheet price (per unit) sets the quote everywhere
                 page.fill(ws_in, "45000")
@@ -458,20 +584,15 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_timeout(400)
                 self.assertEqual(page.evaluate("k => S.lines.find(l => l.row_id === k).quote", k), 45000 * q)
                 self.assertEqual(num(pd_in), 45000 * q)
-                self.assertEqual(num(tk_in), 45000 * q)
-                # the quote under Project details sets the worksheet price
+                self.assertIn("90,000", amount_cell.inner_text())
+                # Editing the line total before Estimate also updates its worksheet price.
                 page.fill(pd_in, "120,000")
                 page.press(pd_in, "Tab")
                 page.wait_for_timeout(400)
                 self.assertAlmostEqual(num(ws_in), 120000 / q, places=2)
-                self.assertEqual(num(tk_in), 120000)
-                # and the takeoff's amount cell sets both
-                page.fill(tk_in, "90,000")
-                page.press(tk_in, "Tab")
-                page.wait_for_timeout(400)
-                self.assertEqual(num(pd_in), 90000)
-                self.assertAlmostEqual(num(ws_in), 90000 / q, places=2)
-                self.assertIn("$90,000", page.inner_text("#r-notcovered"))
+                self.assertIn("120,000", amount_cell.inner_text())
+                line = page.evaluate("k => wsDoc().worksheet.lines.find(l => l.row_id === k)", k)
+                self.assertEqual(line["your_amount"], 120000)
                 self.assertFalse(page.evaluate("() => S.stale"))
                 self.assertEqual(errors, [])
 
@@ -532,191 +653,133 @@ class PageInteractions(unittest.TestCase):
                 self.assertEqual(page.evaluate("() => wsDoc().model"), before)
                 self.assertEqual(errors, [])
 
-    def test_recent_bid_defaults_preserve_models_and_export_their_sources(self):
-        """Start from recent bids, switch automatic prices, and export the chosen basis."""
-        import io
+    def test_model_selection_updates_automatic_rates_and_exports(self):
+        """Start at P70, switch every automatic line, and retain deliberate overrides."""
         import openpyxl
         for engine in self.engines:
             with self.subTest(engine=engine):
-                page, errors = self.estimate_page(engine)
+                page, errors = self.takeoff_page(engine)
+                page.fill("#in-biddate", "2026-11-24")
+                page.press("#in-biddate", "Tab")
+                page.click("#btn-estimate")
+                page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
+                cards = page.locator("#r-headline button[data-basis]")
+                self.assertEqual(cards.evaluate_all("els => els.map(e => e.dataset.basis)"), ["p50", "p70"])
+                self.assertEqual(cards.all_inner_texts(), ["P50", "P70"])
+                self.assertEqual(page.get_attribute('#r-headline [data-basis="p70"]', "aria-pressed"), "true")
+                self.assertIn("project total", page.inner_text("#ws-totals .yours").lower())
+                self.assertIn("project total", page.inner_text("#result-foot").lower())
+
                 page.select_option("#ws-round", "off")
+                page.wait_for_function("() => afterQueue.length === 0")
                 headline = page.evaluate("() => S.result.headline")
-                page.evaluate("""() => {
-                    const target = S.result.lines.find(l => l.row_id === 'r3');
-                    const refs = [1, 2, 3].map(k => ({key: 'public-test-' + k,
-                        project: 'Public reference ' + k, owner: 'Public owner', date: '2025-0' + k + '-10',
-                        item_no: '10', item: target.description, unit: target.unit, quantity: target.quantity,
-                        median_unit: (10.345 + k) / 1.05, adjusted_median: 10.345 + k, escalation: 1.05,
-                        index_evidence: {reason: 'Matched public bid index', notes: ['Prior dates only']},
-                        match_basis: ['Same unit and item'], source: {url: 'https://example.org/bids/' + k}}));
-                    S.ws.refs.r3.history_price = {status: 'available', unit_price: 12.345, n_projects: 3,
-                        references: refs, reason: 'Three matching recent projects', evidence: ['Adjusted to bid-year prices'],
-                        method: 'recent_matching_bid_medians_v1', price_basis: 'bid_date_adjusted', target_year: 2026};
-                    // Deliberately conflicting model evidence must not describe the history default.
-                    target.basis = 'Priced from 2 earlier projects';
-                    S.ws.refs.r3.n_refs = 2;
-                    S.ws.refs.r3.range = {low: 1.68, median: 2.5, high: 4.5, mean: 2.9};
-                    S.ws.refs.r4.history_price = {status: 'insufficient', unit_price: null, n_projects: 2,
-                        references: refs.slice(0, 2), reason: 'Only two matching recent projects; enter your unit price.'};
-                    S.ws.refs.r5.range = {low: 90, median: 96.5, high: 110};
-                    S.ws.refs.r5.n_refs = 3;
-                    S.ws.lines.r3 = {src: '', note: ''}; S.ws.lines.r4 = {src: '', note: ''};
-                    renderWsNow();
-                }""")
-                price = 'tr[data-line="r3"] input.yourp'
-                self.assertEqual(page.input_value(price), "12.35")
-                self.assertEqual(page.input_value('tr[data-line="r4"] input.yourp'), "")
-                self.assertIn("rounded to cents", page.inner_text('tr[data-line="r3"]').lower())
-                self.assertEqual(page.inner_text("#th-model").lower(), "unit price comparison")
-                row = page.locator('tr[data-line="r3"]')
-                comparison = row.locator(".unit-comparison")
-                rates = {basis: comparison.locator(f'[data-rate="{basis}"] .comparison-value')
-                         for basis in ("history", "p50", "p70")}
-                displayed = {basis: rate.inner_text() for basis, rate in rates.items()}
-                p50_rate = page.evaluate("() => S.result.lines.find(l => l.row_id === 'r3').unit_price_p50")
-                for basis, expected in (("history", 12.345), ("p50", p50_rate),
-                                        ("p70", p50_rate * headline["p70_multiplier"])):
-                    self.assertTrue(rates[basis].is_visible())
-                    self.assertAlmostEqual(float(displayed[basis].lstrip("$").replace(",", "")),
-                                           expected, delta=0.0051)
-                self.assertIn("3 recent projects", row.locator(".desccell").inner_text())
-                self.assertNotIn("2 earlier projects", row.inner_text())
-                self.assertNotIn("2 references", row.inner_text())
-                reference_range = row.locator(".ref-range").inner_text()
-                self.assertIn("$11.35 – $13.35", reference_range)
-                self.assertIn("Median $12.35 · 3 projects", reference_range)
-                self.assertNotIn("$1.68", reference_range)
-                selected = row.locator(".selected-source")
-                self.assertEqual(selected.inner_text(), "Recent bid median · $12.35")
-                self.assertTrue(selected.is_visible())
-                self.assertTrue(selected.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight"))
-                self.assertIn("2 recent projects · 3 required", page.inner_text('tr[data-line="r4"] .ref-range'))
-                self.assertEqual(page.locator('#ws-totals .basis button').count(), 0)
+                model = {line["row_id"]: line for line in page.evaluate("() => S.result.lines")}
                 before = page.evaluate("() => wsDoc()")
-                cards = {basis: page.locator(f'#r-headline button[data-basis="{basis}"]')
-                         for basis in ("history", "p50", "p70")}
-                for basis, card in cards.items():
-                    self.assertTrue(card.is_enabled())
-                    self.assertEqual(card.get_attribute("aria-pressed"), str(basis == "history").lower())
-                priced = sum(line["your_amount"] for line in before["worksheet"]["lines"]
-                             if line["your_amount"] is not None)
-                self.assert_project_total(page, priced * 1.10)
-                self.assertNotIn("past jobs exceeded", page.inner_text("#ws-totals"))
-                record = next(l for l in before["worksheet"]["lines"] if l["row_id"] == "r3")
-                self.assertEqual(before["worksheet"]["basis"], "history")
-                self.assertIsNone(before["worksheet"]["basis_multiplier"])
-                self.assertEqual(record["raw"], 12.345)
-                self.assertEqual(record["your_unit"], 12.35)
-                self.assertEqual(len(record["history_price"]["references"]), 3)
-                qty = page.evaluate("() => S.result.lines.find(l => l.row_id === 'r3').quantity")
-                self.assertAlmostEqual(record["your_amount"], qty * 12.35)
-                for k in (1, 2, 3):
-                    self.assertIn("Public reference " + str(k), record["source"])
-                    self.assertIn("2025-0%d-10" % k, record["source"])
-                payload = page.evaluate("() => ({result: S.result, request: S.resultReq, worksheet: wsDoc().worksheet})")
-                response = page.request.post(self.url + "/api/worksheet/export/xlsx", data=payload)
-                self.assertEqual(response.status, 200)
-                wb = openpyxl.load_workbook(io.BytesIO(response.body()), data_only=True)
-                exported = "\n".join(str(c.value) for sh in wb for row in sh for c in row if c.value is not None)
-                for k in (1, 2, 3):
-                    self.assertIn("Public reference " + str(k), exported)
-                    self.assertIn("2025-0%d-10" % k, exported)
-                # The same schedule includes a hand-entered rate, an explicitly
-                # selected bid reference and a vendor quote alongside the automatic rate.
-                typed = 'tr[data-line="r4"] input.yourp'
-                page.fill(typed, "123.45")
-                page.press(typed, "Tab")
-                note = 'tr[data-line="r3"] input.note'
-                page.fill(note, "Checked excavation quantity")
-                page.press(note, "Tab")
-                page.select_option('tr[data-line="r5"] select.pick', "ref_median")
-                vendor = '#quotes-box input[data-fk="q:r9"]'
-                page.fill(vendor, "50,000")
-                page.press(vendor, "Tab")
-                edits = page.evaluate("() => wsDoc().worksheet.lines")
-                protected = {l["row_id"]: (l["your_unit"], l["your_amount"], l["src"])
-                             for l in edits if l["row_id"] in ("r4", "r5", "r9")}
-                self.assertEqual(protected["r4"][0], 123.45)
-                self.assertEqual(protected["r5"][2], "ref_median")
-                self.assertEqual(protected["r9"][1:], (50000, "quote"))
-                manual_total = sum(line["your_amount"] for line in edits if line["your_amount"] is not None) * 1.10
-                self.assert_project_total(page, manual_total)
-                excavation = page.evaluate("() => S.result.lines.find(l => l.row_id === 'r3')")
-                totals = {}
-                for step, (basis, key) in enumerate((("p50", None), ("p70", "Enter"), ("p50", "Space"))):
-                    if key:
-                        cards[basis].focus()
-                        cards[basis].press(key)
+                initial = {line["row_id"]: line for line in before["worksheet"]["lines"]}
+                auto_ids = {f"r{i}" for i in range(3, 9)}
+                self.assertEqual({key for key, line in initial.items() if line["src"] == "model"}, auto_ids)
+                for key in auto_ids:
+                    self.assertAlmostEqual(initial[key]["your_unit"],
+                                           model[key]["unit_price_p50"] * headline["p70_multiplier"])
+
+                row = page.locator('tr[data-line="r3"]')
+                hp = page.evaluate("() => S.ws.refs.r3.history_price")
+                self.assertEqual(hp["n_projects"], 3)
+                self.assertEqual(hp["status"], "available")
+                comparison = row.locator(".unit-comparison")
+                expected_rates = {"history": hp["unit_price"], "p50": model["r3"]["unit_price_p50"],
+                                  "p70": initial["r3"]["your_unit"]}
+                for basis, expected in expected_rates.items():
+                    shown = comparison.locator(f'[data-rate="{basis}"] .comparison-value')
+                    self.assertTrue(shown.is_visible())
+                    self.assertAlmostEqual(float(shown.inner_text().lstrip("$").replace(",", "")),
+                                           expected, delta=0.0051)
+                # A deliberate historical price has its original project sources, even in a model worksheet.
+                row.locator("select.pick").select_option("history")
+                row.locator("input.note").fill("Checked excavation quantity")
+                row.locator("input.note").press("Tab")
+                typed = page.locator('tr[data-line="r4"] input.yourp')
+                typed.fill("123.45")
+                typed.press("Tab")
+                vendor = page.locator('#pricing-inputs input[data-fk="q:r9"]')
+                vendor.fill("50,000")
+                vendor.press("Tab")
+                prior_totals = {}
+                for basis, keypress in (("p50", None), ("p70", "Enter"), ("p50", "Space")):
+                    card = page.locator(f'#r-headline button[data-basis="{basis}"]')
+                    if keypress:
+                        card.press(keypress)
                     else:
-                        cards[basis].click()
-                    page.wait_for_function("b => document.querySelector('button[data-basis=' + b + ']').getAttribute('aria-pressed') === 'true'", arg=basis)
-                    for option, card in cards.items():
-                        self.assertEqual(card.get_attribute("aria-pressed"), str(option == basis).lower())
+                        card.click()
+                    page.wait_for_selector(f'#r-headline [data-basis="{basis}"][aria-pressed="true"]')
+                    page.wait_for_function("() => afterQueue.length === 0")
                     doc = page.evaluate("() => wsDoc()")
                     self.assertEqual(doc["worksheet"]["basis"], basis)
                     multiplier = 1 if basis == "p50" else headline["p70_multiplier"]
                     self.assertEqual(doc["worksheet"]["basis_multiplier"], multiplier)
-                    rate = excavation["unit_price_p50"] * multiplier
-                    lines = {l["row_id"]: l for l in doc["worksheet"]["lines"]}
-                    self.assertAlmostEqual(lines["r3"]["your_unit"], rate)
-                    self.assertAlmostEqual(lines["r3"]["your_amount"], qty * rate)
-                    self.assertAlmostEqual(float(page.input_value(price).replace(",", "")), rate, delta=0.0051)
-                    self.assertEqual({key: value.inner_text() for key, value in rates.items()}, displayed)
-                    self.assertEqual(page.input_value(note), "Checked excavation quantity")
-                    for row_id, preserved in protected.items():
-                        l = lines[row_id]
-                        self.assertEqual((l["your_unit"], l["your_amount"], l["src"]), preserved)
+                    lines = {line["row_id"]: line for line in doc["worksheet"]["lines"]}
+                    for key in auto_ids - {"r3", "r4"}:
+                        rate = model[key]["unit_price_p50"] * multiplier
+                        self.assertEqual(lines[key]["src"], "model")
+                        self.assertAlmostEqual(lines[key]["your_unit"], rate)
+                        self.assertAlmostEqual(lines[key]["your_amount"], rate * model[key]["quantity"])
+                        field = page.locator(f'tr[data-line="{key}"] input.yourp')
+                        self.assertAlmostEqual(float(field.input_value().replace(",", "")), rate, delta=0.0051)
+                    history = lines["r3"]
+                    self.assertEqual(history["src"], "history")
+                    self.assertEqual(history["raw"], hp["unit_price"])
+                    self.assertAlmostEqual(history["your_unit"], hp["unit_price"], delta=0.0051)
+                    self.assertEqual(history["note"], "Checked excavation quantity")
+                    self.assertEqual(lines["r4"]["your_unit"], 123.45)
+                    self.assertEqual((lines["r9"]["src"], lines["r9"]["your_amount"]), ("quote", 50000))
+                    self.assertEqual(lines["r2"]["your_amount"], 5000)
                     total = doc["totals"]["your_opcc"]
                     self.assert_project_total(page, total)
-                    if step == 2:
-                        self.assertEqual(total, totals["p50"])
-                    totals[basis] = total
-                    if basis == "p70":
-                        with page.expect_download() as download:
-                            page.click("#btn-export-xlsx")
-                        with download.value.path().open("rb") as stream:
-                            book = openpyxl.load_workbook(stream, data_only=True)
-                        summary = {label: value for label, value in
-                                   book["Summary"].iter_rows(max_col=2, values_only=True)}
-                        self.assertIn("P70", summary["Prices start from"])
-                        self.assertAlmostEqual(summary["Project Total"], total, places=2)
-                        opcc_row = next(row for row in book["OPCC"].values if row[1] == excavation["description"])
-                        self.assertAlmostEqual(opcc_row[4], rate, places=4)
-                        book.close()
-                self.assertGreater(totals["p70"], totals["p50"])
+                    if basis in prior_totals:
+                        self.assertEqual(total, prior_totals[basis])
+                        continue
+                    prior_totals[basis] = total
+                    with page.expect_download() as download:
+                        page.click("#btn-export-xlsx")
+                    with download.value.path().open("rb") as stream:
+                        book = openpyxl.load_workbook(stream, data_only=True)
+                    summary = dict(book["Summary"].iter_rows(max_col=2, values_only=True))
+                    self.assertIn(basis.upper(), summary["Prices start from"])
+                    self.assertAlmostEqual(summary["Project Total"], total, places=2)
+                    prices = {r[1]: r for r in book["OPCC"].values}
+                    self.assertAlmostEqual(prices[model["r6"]["description"]][4],
+                                           lines["r6"]["your_unit"], places=4)
+                    excavation = prices[model["r3"]["description"]]
+                    self.assertAlmostEqual(excavation[4], history["your_unit"], places=4)
+                    for ref in hp["references"]:
+                        self.assertIn(ref["project"], excavation[6])
+                        self.assertIn(ref["date"], excavation[6])
+                    book.close()
+                self.assertGreater(prior_totals["p70"], prior_totals["p50"])
                 self.assertEqual(page.evaluate("() => S.result.headline"), headline)
-                cards["history"].click()
-                page.wait_for_selector('#r-headline button[data-basis="history"][aria-pressed="true"]')
-                self.assertEqual(page.input_value(price), "12.35")
-                self.assertEqual(page.input_value(note), "Checked excavation quantity")
-                self.assert_project_total(page, manual_total)
-                restored = page.evaluate("() => wsDoc().worksheet")
-                self.assertEqual(restored["basis"], "history")
-                for line in restored["lines"]:
-                    if line["row_id"] in protected:
-                        self.assertEqual((line["your_unit"], line["your_amount"], line["src"]),
-                                         protected[line["row_id"]])
-                # A missing project percentile cannot replace a usable basis.
-                cards["p50"].click()
-                page.evaluate("""() => {
-                    delete S.result.headline.p70; delete S.result.headline.p70_multiplier;
-                    renderHeadline(S.result); renderWsNow();
-                }""")
-                self.assertTrue(cards["p70"].is_disabled())
-                self.assertEqual(cards["p50"].get_attribute("aria-pressed"), "true")
+                self.assertEqual(errors, [])
+
+    def test_missing_p70_starts_the_worksheet_on_p50(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine):
+                page, errors = self.takeoff_page(engine)
+                def withhold_p70(route):
+                    response = route.fetch()
+                    result = response.json()
+                    result["headline"].update(p70=None, p70_multiplier=None)
+                    route.fulfill(response=response, json=result)
+                page.route("**/api/estimate", withhold_p70)
+                page.click("#btn-estimate")
+                page.wait_for_selector('#r-headline [data-basis="p50"][aria-pressed="true"]')
+                self.assertTrue(page.is_disabled('#r-headline [data-basis="p70"]'))
                 self.assertEqual(page.evaluate("() => wsDoc().worksheet.basis"), "p50")
-                # Existing saved P80 worksheets are interpreted without migration.
-                page.evaluate("() => { S.ws.basis = 'p80'; S.ws.lines.r3.src = 'model'; renderWsNow(); }")
-                saved = page.evaluate("() => wsDoc()")
-                self.assertEqual(saved["worksheet"]["basis"], "p80")
-                self.assertEqual(saved["worksheet"]["basis_multiplier"], headline["p80_multiplier"])
-                self.assertEqual(saved["model"]["p80"], headline["p80"])
-                self.assertEqual(page.inner_text("#th-model").lower(), "unit price comparison")
+                self.assertEqual(page.evaluate("() => S.ws.lines.r3.raw"),
+                                 page.evaluate("() => S.result.lines.find(l => l.row_id === 'r3').unit_price_p50"))
                 self.assertEqual(errors, [])
 
     def test_recent_bid_loading_preserves_typed_prices_and_ignores_stale_responses(self):
-        """Only current references fill untouched defaults; typing and custom
-        picks survive late or failed reference requests."""
+        """Model pricing is available while recent bids load; a late or failed
+        response cannot replace a typed or deliberately selected price."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
@@ -740,7 +803,9 @@ class PageInteractions(unittest.TestCase):
                 page.click("#btn-estimate")
                 page.wait_for_function("() => pendingRefs.length === 1")
                 price = 'tr[data-line="r3"] input.yourp'
-                self.assertEqual(page.input_value(price), "")
+                expected = page.evaluate("""() => priceText(S.result.lines.find(l => l.row_id === 'r3').unit_price_p50
+                    * S.result.headline.p70_multiplier)""")
+                self.assertEqual(page.input_value(price), expected)
                 page.fill(price, "43.21")
                 page.press(price, "Tab")
                 page.evaluate("() => pendingRefs[0].resolve({lines: testRefs})")
@@ -761,7 +826,8 @@ class PageInteractions(unittest.TestCase):
                 self.assertIsNone(page.evaluate("() => S.ws.refs"))
                 page.evaluate("() => pendingRefs[2].resolve({lines: testRefs})")
                 page.wait_for_function("() => S.ws.refsReq === S.resultReq")
-                self.assertEqual(page.input_value(price), "12.35")
+                self.assertEqual(page.input_value(price), expected)
+                self.assertEqual(page.evaluate("() => S.ws.refs.r3.history_price.unit_price"), 12.345)
                 page.click("#btn-estimate")
                 page.wait_for_function("() => pendingRefs.length === 4")
                 page.click("#btn-estimate")
@@ -773,10 +839,11 @@ class PageInteractions(unittest.TestCase):
                 }""")
                 page.wait_for_timeout(100)
                 self.assertIsNone(page.evaluate("() => S.ws.refs"))
-                self.assertEqual(page.input_value(price), "")
+                self.assertEqual(page.input_value(price), expected)
                 page.evaluate("() => pendingRefs[4].resolve({lines: testRefs})")
                 page.wait_for_function("() => S.ws.refsReq === S.resultReq")
-                self.assertEqual(page.input_value(price), "12.35")
+                self.assertEqual(page.input_value(price), expected)
+                self.assertEqual(page.evaluate("() => S.ws.refs.r3.history_price.unit_price"), 12.345)
                 # A deliberate reference pick is not an automatic default.
                 page.select_option('tr[data-line="r3"] select.pick', "ref_median")
                 picked = page.input_value(price)
@@ -785,7 +852,7 @@ class PageInteractions(unittest.TestCase):
                 page.evaluate("() => pendingRefs[5].reject(new Error('references unavailable'))")
                 page.wait_for_function("() => !!S.ws.refsError")
                 self.assertEqual(page.input_value(price), picked)
-                self.assertIn("could not be loaded", page.inner_text("#ws-totals"))
+                self.assertEqual(page.evaluate("() => S.ws.lines.r3.src"), "ref_median")
                 self.assert_project_total(page)
                 self.assertEqual(errors, [])
 
@@ -827,8 +894,6 @@ class PageInteractions(unittest.TestCase):
                     self.assert_project_total(page, totals["subtotal"] * (1 + int(v) / 100))
                     self.assertEqual(boxes(), ref, v)
                     self.assertEqual(page.locator("#ws-totals .cguide table").count(), 0)
-                    self.assertNotIn("Your OPCC is", page.inner_text("#ws-totals .cguide"))
-                    self.assertNotIn("past jobs exceeded", page.inner_text("#ws-totals .cguide"))
                     self.assertEqual(page.locator("#result-foot tr.wscont").count(), 1)
                 self.assertIn("(0% of the subtotal)", page.inner_text("#result-foot tr.wscont"))
                 self.assertIn("$0", page.inner_text("#result-foot tr.wscont"))
@@ -863,7 +928,7 @@ class PageInteractions(unittest.TestCase):
                 page.press('tr[data-line="r4"] input.note', "Tab")
                 price("r5", "33")                                            # a typed price
                 k = page.evaluate("() => S.result.lines.find(l => l.status === 'not_covered').row_id")
-                q = '#quotes-box input[data-fk="q:%s"]' % k                   # a vendor quote
+                q = '#pricing-inputs input[data-fk="q:%s"]' % k                   # a vendor quote
                 page.fill(q, "50,000")
                 page.press(q, "Tab")
                 page.wait_for_timeout(300)
@@ -918,7 +983,7 @@ class PageInteractions(unittest.TestCase):
                 self.assertAlmostEqual(o["F%d" % rows["Project Total"]], tot["your_opcc"], places=2)
                 # the summary says where the prices started, and the same total
                 srow = {v: c for c, v in sm.items() if isinstance(v, str)}
-                self.assertIn("recent matching public bid medians", sm["B" + srow["Prices start from"][1:]])
+                self.assertIn("P70", sm["B" + srow["Prices start from"][1:]])
                 self.assertAlmostEqual(sm["B" + srow["Project Total"][1:]], tot["your_opcc"], places=2)
                 self.assertEqual(errors, [])
 
@@ -1036,15 +1101,13 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_function("() => S.lines.find(l => l.row_id === 'r3').pricing_mode === 'engineer' && S.stale")
                 # The existing result still describes the previous estimate.
                 self.assertEqual(page.input_value(price), prior_price)
+                self.assertTrue(page.is_disabled("#btn-estimate"))
+                self.assertTrue(page.is_disabled("#btn-reestimate"))
+                self.enter_pricing_assumption(page, "r3", 100 * original["quantity"])
                 page.click("#btn-reestimate")
                 page.wait_for_function("() => !S.stale && S.result.lines.find(l => l.row_id === 'r3').pricing_mode === 'engineer'", timeout=60000)
-                self.assertEqual(page.input_value(price), "")
-                self.assertEqual(page.get_attribute(price, "placeholder").lower(), "engineer input")
-                self.assertGreaterEqual(page.evaluate("() => wsTotals(S.result).missing"), missing_before)
-                blank = page.evaluate("() => wsDoc().worksheet.lines.find(l => l.row_id === 'r3')")
-                self.assertIsNone(blank["your_unit"])
-                self.assertIn("engineer input", blank["judgment"])
-                self.assertEqual(blank["source"], "Engineer input")
+                self.assertEqual(float(page.input_value(price)), 100)
+                self.assertEqual(page.evaluate("() => wsTotals(S.result).missing"), missing_before)
 
                 page.fill(price, "123.45")
                 page.press(price, "Tab")
@@ -1123,11 +1186,11 @@ class PageInteractions(unittest.TestCase):
                 self.assertIn("New item / Other", action.inner_text())
                 action.click()
                 page.wait_for_function("k => S.lines.find(l => l.row_id === k).pricing_mode === 'engineer' && S.stale", arg=key)
+                self.enter_pricing_assumption(page, key, 900)
                 page.click("#btn-reestimate")
                 page.wait_for_function("k => !S.stale && S.result.lines.find(l => l.row_id === k).pricing_mode === 'engineer'", arg=key, timeout=60000)
                 price = '#result-body tr[data-line="%s"] input.yourp' % key
-                self.assertEqual(page.input_value(price), "")
-                self.assertEqual(page.get_attribute(price, "placeholder").lower(), "engineer input")
+                self.assertEqual(float(page.input_value(price)), 300)
                 self.assertTrue(page.evaluate("k => engineerInput(S.result.lines.find(l => l.row_id === k))", key))
                 self.assertEqual(errors, [])
 
@@ -1163,10 +1226,12 @@ class PageInteractions(unittest.TestCase):
                 self.assertEqual(page.input_value(price), previous_price)
                 self.assertFalse(page.evaluate("() => S.result.lines.find(l => l.row_id === 'r3').pricing_mode"))
 
+                self.assertTrue(page.is_disabled("#btn-reestimate"))
+                qty = page.evaluate("() => S.lines.find(l => l.row_id === 'r3').quantity")
+                self.enter_pricing_assumption(page, "r3", 120 * qty)
                 page.click("#btn-reestimate")
                 page.wait_for_function("() => !S.stale && S.result.lines.find(l => l.row_id === 'r3').pricing_mode === 'engineer'", timeout=60000)
-                self.assertEqual(page.input_value(price), "")
-                self.assertEqual(page.get_attribute(price, "placeholder").lower(), "engineer input")
+                self.assertEqual(float(page.input_value(price)), 120)
                 self.assertFalse(page.is_visible("#stale-banner"))
                 self.assertEqual(errors, [])
 
@@ -1248,7 +1313,7 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_function("() => S.result && S.ws && S.ws.refs", timeout=60000)
                 top = page.locator("#r-top-alerts")
                 self.assertIn("no amount", top.inner_text())
-                inp = page.locator("#ownerset-box input.num").first
+                inp = page.locator('#pricing-inputs [data-pricing-row="r2"] input')
                 inp.fill("25000")
                 inp.dispatch_event("change")
                 page.wait_for_timeout(500)
@@ -1311,7 +1376,9 @@ class PageInteractions(unittest.TestCase):
                 row = 'tr[data-row="%s"]' % k
                 self.assertEqual(page.locator(row).get_by_role("button", name="Change", exact=True).count(), 0)
                 self.assertEqual(page.inner_text(row + " .clscell").strip(), "Contingency")
-                self.assertEqual(page.input_value(row + " select.cpct"), "10")
+                pricing_row = f'#pricing-inputs [data-pricing-row="{k}"]'
+                control = page.locator(f'{pricing_row} [data-fk="o:{k}:cpct"]')
+                self.assertEqual(control.input_value(), "10")
                 # the worksheet: the items, then SUBTOTAL, the contingency
                 # below it (that share of your subtotal, nothing to open),
                 # then TOTAL (user, 2026-11-21)
@@ -1327,8 +1394,8 @@ class PageInteractions(unittest.TestCase):
                 t = page.evaluate("() => { const t = wsTotals(S.result); return [t.sub, t.below, t.yours]; }")
                 self.assertAlmostEqual(t[2], t[0] * 1.10, places=4)
                 self.assert_project_total(page, t[0] * 1.10)
-                # The worksheet carries the breakdown; the headline only shows totals.
-                self.assertEqual(page.locator("#r-headline .bigcard .csplit").count(), 0)
+                # The worksheet carries the amounts; the model selector shows names only.
+                self.assertEqual(page.locator("#r-headline button[data-basis]").all_inner_texts(), ["P50", "P70"])
                 self.assertIn("10% of the subtotal", page.inner_text("#result-foot tr.controw"))
                 for row_class, amount in (("wssub", t[0]), ("controw", t[1]), ("wstotal", t[2])):
                     shown = page.inner_text("#result-foot tr.%s td.money.p50" % row_class)
@@ -1342,15 +1409,15 @@ class PageInteractions(unittest.TestCase):
                 self.assertEqual(page.evaluate("() => S.ws.contingency"), 15)
                 self.assert_project_total(page, t[0] * 1.25)
                 # 15% on the line goes into the next estimate as a share
-                page.select_option(row + " select.cpct", "15")
+                control.select_option("15")
                 page.wait_for_timeout(300)
                 self.assertEqual(page.evaluate(
                     "() => estimateRequest(5).items.find(i => /contingency/i.test(i.description)).amount_pct"), 15)
                 # or the owner's fixed amount, typed in the box that appears
-                page.select_option(row + " select.cpct", "fixed")
-                page.wait_for_selector(row + " .cpctcell input")
-                page.fill(row + " .cpctcell input", "50,000")
-                page.press(row + " .cpctcell input", "Tab")
+                control.select_option("fixed")
+                fixed = page.locator(pricing_row + " .cpctcell input")
+                fixed.fill("50,000")
+                fixed.press("Tab")
                 page.wait_for_timeout(300)
                 it = page.evaluate("() => estimateRequest(5).items.find(i => /contingency/i.test(i.description))")
                 self.assertEqual(it["amount"], 50000)
@@ -1444,7 +1511,7 @@ class PageInteractions(unittest.TestCase):
                     self.assertEqual(errors, [])
 
     def test_a_line_without_a_quantity_is_left_out_and_said_so(self):
-        text = "101\tMobilization\tLS\t\n102\tRock riprap\tSY\t1,745\n"
+        text = "101\tConcrete Sidewalk, 4 inch\tSF\t\n102\tRock riprap\tSY\t1,745\n"
         for engine in self.engines:
             with self.subTest(engine=engine):
                 page, errors = self.paste_page(engine, text)
@@ -1455,7 +1522,7 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_function("() => S.result")
                 sent = page.evaluate("() => S.resultReq.items.map(i => i.item_no)")
                 self.assertEqual(sent, ["102"])
-                self.assertIn("101 Mobilization", page.inner_text("#r-warnings"))
+                self.assertIn("101 Concrete Sidewalk", page.inner_text("#r-warnings"))
 
     def test_the_status_bar_is_plain_and_about_has_the_details(self):
         for engine in self.engines:
@@ -1809,6 +1876,8 @@ class PageInteractions(unittest.TestCase):
                 order = page.eval_on_selector_all(
                     "#sec-results > .panel", "ps => ps.map(p => p.id)")
                 self.assertLess(order.index("p-worksheet"), order.index("p-similar"))
+                self.assertNotIn("p-notcovered", order)
+                self.assertNotIn("p-lowconf", order)
 
 
 if __name__ == "__main__":

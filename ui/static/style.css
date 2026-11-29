@@ -283,14 +283,17 @@ textarea { resize: vertical; min-height: 150px; font-family: var(--mono); font-s
 .dropzone .big { font-size: 13.5px; color: var(--ink); margin-bottom: 5px; }
 .dropzone .small { font-size: 12px; }
 
-.quotes { display: flex; flex-direction: column; gap: 6px; }
-.qrow { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; align-items: center;
-  padding: 6px 8px; border: 1px solid var(--bad-line); background: var(--bad-bg); border-radius: 5px; }
-.qrow.owner { border-color: var(--violet-line); background: var(--violet-bg); }
-.qrow.owner.missing { border-color: var(--bad); background: var(--bad-bg); }
-.qrow .qdesc { font-size: 12px; overflow-wrap: anywhere; }
-.qrow .dim { font-size: 12px; }
-.qrow input { text-align: right; font-family: var(--mono); }
+#pricing-inputs { max-width: 48rem; margin: 16px 0; }
+#pricing-inputs h3 { margin: 0 0 6px; font-size: 15px; }
+.pricing-row { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; gap: 6px 16px;
+  align-items: center; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.pricing-row .item-name { font-weight: 600; overflow-wrap: anywhere; }
+.pricing-row .dim { font-size: 12px; }
+.pricing-row input { font-family: var(--mono); }
+.pricing-row input[aria-invalid="true"] { border-color: var(--warn-line); background: var(--warn-bg); }
+@media (max-width: 520px) {
+  .pricing-row { grid-template-columns: minmax(0, 1fr); }
+}
 
 .disc { font-size: 12px; padding: 6px 9px; border-radius: 4px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--ink-dim); margin-top: -4px; }
@@ -454,22 +457,16 @@ ul.tight { margin: 3px 0 0; padding-left: 18px; }
   border-radius: 5px; padding: 7px 12px; display: flex; gap: 10px; align-items: center;
 }
 
-.headline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-@media (max-width: 600px) { .headline { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.headline { display: flex; flex-wrap: wrap; gap: 8px; }
 .bigcard {
   background: var(--panel-2); border: 1px solid var(--line);
-  border-radius: 6px; padding: 14px 16px; text-align: left; cursor: pointer;
+  border-radius: 6px; min-height: 44px; padding: 8px 22px; cursor: pointer;
+  color: var(--ink); font-weight: 600;
 }
 .bigcard:enabled:hover { border-color: var(--accent-strong); }
 .bigcard[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-strong); }
 .bigcard:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
 .bigcard:disabled { cursor: default; opacity: .65; }
-.bigcard > span { display: block; }
-.bigcard .cap {
-  font-size: 14px; letter-spacing: 0;
-  color: var(--ink-dim); margin-bottom: 7px; font-weight: 600;
-}
-.bigcard .big { font-size: 30px; font-family: var(--mono); font-weight: 650; letter-spacing: -.5px; }
 /* Probability diagrams in the User Manual. */
 svg.pp text { font-size: 12px; fill: var(--ink-dim); font-family: var(--sans); }
 svg.pp text.pp-big { font-size: 14px; font-weight: 650; fill: var(--ink); }
@@ -487,11 +484,6 @@ svg.pp .pp-g80 { fill: none; stroke: var(--warn); stroke-width: 1.4; stroke-dash
 .warnfold { margin-top: 4px; }
 .warnlist { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-dim); }
 .warnlist li { margin-bottom: 3px; }
-
-.complete { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
-.complete > div { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-.complete .cl { color: var(--ink-dim); min-width: 300px; }
-.complete .cv { font-family: var(--mono); font-size: 16px; font-weight: 650; }
 
 /* ------------------------------------------------- similar past projects */
 
@@ -886,28 +878,18 @@ html[data-public="1"] .local-only { display: none !important; }
   .statusbar #status-items { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto;
     padding-bottom: 2px; }
   .statusbar .theme { flex: 1 1 100%; }
-  .complete .cl { min-width: 0; }
   .tablewrap { max-height: none; }
   /* a line's references stay in view while the wide worksheet scrolls
      sideways under them */
   .detailbox { position: sticky; left: 0; max-width: calc(100vw - 36px); }
 }
 
-/* QA 2026-11-20: the not-covered panel reads at table size, not footnote size */
-#r-notcovered table.mini { font-size: 13px; }
-#r-notcovered table.mini th { font-size: 12.5px; }
-#r-notcovered .complete .cl { font-size: 13px; }
 /* the Change dialog says what an item type is */
 .modal .modal-intro { margin: 0 0 11px; font-size: 13px; color: var(--ink); line-height: 1.5; }
 /* a bidder's whole name in a bid table header, wrapped */
 table.btgrid th .bname { white-space: normal; overflow-wrap: anywhere; min-width: 90px; max-width: 160px;
   margin-left: auto; }
-/* subtotal, then the contingency below it, then the total (headline cards
-   and the worksheet's foot) */
-.csplit { display: grid; grid-template-columns: max-content max-content; gap: 1px 14px;
-  margin: 2px 0 6px; font-size: 12.5px; color: var(--ink-dim); }
-.csplit .cv { font-family: var(--mono); text-align: right; color: var(--ink); }
-.bigcard .big.sum { border-top: 1px solid var(--line); padding-top: 3px; display: inline-block; }
+/* Worksheet subtotal, contingency and total. */
 table.grid tfoot tr.wssub td { border-top: 1px solid var(--line); }
 table.grid tfoot tr.controw td, table.grid tfoot tr.wscont td { border-top: 0; font-weight: 400; }
 table.grid tfoot tr.wstotal td { border-top: 2px solid var(--ink-faint); font-size: 13.5px; }
@@ -1024,13 +1006,6 @@ span.hashint:not(.badge) { text-decoration: underline dotted; text-underline-off
 }
 
 .basis-instruction { margin-bottom: 8px; color: var(--ink-dim); font-size: 13px; }
-.bigcard .coverage { margin-top: 4px; color: var(--ink-dim); font-size: 12px; }
-@media (min-width: 760px) {
-  .headline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 759px) {
-  .headline { grid-template-columns: minmax(0, 1fr); }
-}
 .unit-comparison .rate-list { display: grid; gap: 4px; }
 .unit-comparison [data-rate] {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 6px;

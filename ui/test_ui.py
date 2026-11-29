@@ -26,6 +26,7 @@ Rules pinned here:
 
 from __future__ import annotations
 
+import ast
 import csv
 import io
 import json
@@ -2742,12 +2743,21 @@ class Worksheet(unittest.TestCase):
         body = js[i:js.index("\n}\n", i)]
         for k in ("S.ws", "your_unit", "your_amount", "contingency", "worksheet"):
             self.assertNotIn(k, body)
-        # and no module that loads or prices reads a worksheet
+        # Pricing modules may mention the worksheet in user-facing messages.
+        # They must not import it or consume any of its saved output fields.
+        output_keys = {"worksheet", "worksheets", "your_unit", "your_amount", "your_opcc"}
         for mod in ("engine_production.py", "matching.py", "data_access.py",
                     "upstream.py", "lettings.py"):
             with open(os.path.join(HERE, mod), encoding="utf-8") as fh:
-                self.assertNotIn("worksheet", fh.read().lower().replace(
-                    "worksheet_refs", "").replace("opcc worksheet", ""), mod)
+                tree = ast.parse(fh.read(), filename=mod)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    self.assertNotIn("worksheet", (node.module or "").split("."), mod)
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for name in node.names:
+                        self.assertNotIn("worksheet", name.name.split("."), mod)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    self.assertNotIn(node.value, output_keys, mod)
 
 
 # ===========================================================================
@@ -2881,15 +2891,20 @@ class QaRegressions20261120(unittest.TestCase):
         js = self.js
         self.assertIn("function afterInput(", js)
         self.assertIn("function restoreFocus(", js)
-        for name in ("renderGrid", "renderOwnerSet", "renderQuotes", "renderWorksheet"):
+        for name in ("renderGrid", "renderWorksheet", "flushAfter"):
             body = _js_function(js, name)
             self.assertIn("focusState()", body, name)
             self.assertIn("restoreFocus(", body, name)
+        grid = _js_function(js, "renderGrid")
+        self.assertLess(grid.index("renderPricingInputs()"), grid.index("restoreFocus("))
+        for name in ("ownerPricingInput", "takeoffPriceInput"):
+            self.assertIn("afterInput(renderGrid)", _js_function(js, name), name)
         for m in re.finditer(r"onchange: e => \{(.*?)\n\s*\}", js, re.S):
             body = m.group(1)
-            self.assertNotRegex(body, r"(?<!afterInput\()\brender(Grid|OwnerSet|Worksheet|WsTotals)\(",
+            self.assertNotRegex(body, r"(?<!afterInput\()\brender(Grid|PricingInputs|Worksheet|WsNow|WsTotals)\(",
                                 body[:120])
-        for fk in ("'g', l.row_id, 'quantity'", "'o', l.row_id", "'ws', l.row_id, 'price'"):
+        for fk in ("'g', l.row_id, 'quantity'", "'o', l.row_id", "quote ? 'q' : 'a', l.row_id",
+                   "'ws', l.row_id, 'price'", "'ws', l.row_id, 'pick'"):
             self.assertIn(fk, js)
 
     def test_did_you_mean_is_not_rebuilt_under_the_click(self):
@@ -2935,7 +2950,6 @@ class QaRegressions20261120(unittest.TestCase):
         self.assertIn('href="#p-similar">Similar projects</a>', html)
         self.assertIn('href="#p-worksheet">Worksheet</a>', html)
         self.assertLess(html.index('id="p-worksheet"'), html.index('id="p-similar"'))
-        self.assertLess(html.index('id="p-similar"'), html.index('id="p-notcovered"'))
         self.assertLess(html.index('id="bidtab-fold"'), html.index('id="sec-export"'))
         self.assertIn('id="ws-hint"', html)
         hint = _js_function(js, "showRowHint")
@@ -2982,11 +2996,15 @@ class QaRegressions20261120(unittest.TestCase):
         self.assertIn("lo.map(rowName)", rw)
         self.assertIn("leftOutText(out)", js)                    # and on the Estimate button
         grid = _js_function(js, "gridRow")
-        # every line but a contingency (a share of the rest: no quantity
-        # needed, 2026-11-21) says it needs a unit and a quantity
-        self.assertIn("placeholder: cont ? '' : 'needs input'", grid)
-        self.assertIn("needQ = !(l.quantity > 0) && !cont", grid)
-        self.assertIn("if (isContingencyLine(l)) return false;", _js_function(js, "missingQuantity"))
+        # Both percentage-based lines can be sent as 1 LS without a quantity.
+        self.assertIn("const share = cont || mob", grid)
+        self.assertIn("placeholder: share ? '' : 'needs input'", grid)
+        self.assertIn("needQ = !(l.quantity > 0) && !share", grid)
+        self.assertIn("if (isContingencyLine(l) || isMobilizationLine(l)) return false;",
+                      _js_function(js, "missingQuantity"))
+        self.assertIn("const share = isContingencyLine(l) || mobilization !== null", req)
+        self.assertIn("unit: share && !String(l.unit || '').trim() ? 'LS' : l.unit", req)
+        self.assertIn("quantity: share && !(l.quantity > 0) ? 1 : l.quantity", req)
         self.assertIn("' assumed'", grid)
 
     def test_no_page_wide_horizontal_scroll_on_a_phone(self):
@@ -3010,12 +3028,12 @@ class QaRegressions20261120(unittest.TestCase):
         for sel in (".tablewrap", ".btwrap"):
             self.assertRegex(flat, re.escape(sel) + r" \{[^}]*overflow: auto")
 
-    def test_a_low_confidence_line_without_item_numbers_shows_none(self):
-        """Bug 18: a lump sum with no item number showed an empty "item "."""
-        body = _js_function(self.js, "renderLowConf")
-        self.assertIn("const its = (g.items || []).filter(x => x);", body)
-        self.assertIn("its.length ? el('div', { class: 'dim', text: 'Item ' + its.join(', ') }) : null",
-                      body)
+    def test_line_pricing_remains_in_the_takeoff_and_worksheet(self):
+        html = open(os.path.join(HERE, "static", "index.html"), encoding="utf-8").read()
+        for panel in ("p-notcovered", "p-lowconf"):
+            self.assertNotIn(f'id="{panel}"', html)
+        for section in ("grid-legend", "pricing-inputs", "p-worksheet"):
+            self.assertIn(f'id="{section}"', html)
 
     def test_change_opens_on_our_reading_not_on_the_last_item_type(self):
         """Bug 24: with no item type chosen, `selected: l.family && ...` gave
@@ -3049,7 +3067,7 @@ class QaRegressions20261120(unittest.TestCase):
                     self.assertIn(" ".join(sel.split()), small_ok, (sel.strip(), px))
         self.assertNotIn("text-overflow", flat)
         for rule, size in ((".notice {", "14px"),
-                           (".panel > h2 {", "14px"), ("#r-notcovered table.mini {", "13px"),
+                           (".panel > h2 {", "14px"),
                            (".badge.unc     {", "13px")):
             i = flat.index(rule)
             self.assertIn("font-size: " + size, flat[i:flat.index("}", i)], rule)

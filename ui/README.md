@@ -11,9 +11,8 @@ A bid schedule (takeoff) goes in; out come:
   public forward-scored P50 / actual-low-bid ratios; this is not an
   independently validated P70 hit rate;
 - the lines that are **not covered** (specialty items with no comparable bid
-  history) and need a vendor quote, and the complete total once quotes are in;
-- the **low-confidence** lump sums (mobilization, general conditions) set against
-  what earlier low bidders gave them;
+  history), with the quote or assumed amount supplied in **Pricing inputs**;
+- **low-confidence** flags on lump sums that need the engineer's judgment;
 - every line at the P50 level with its basis and a **typical accuracy** badge;
 - the competition step, and the **similar past projects** the estimate leans on;
 - the **OPCC worksheet** shows each item's recent bid median and its P50 and P70 model unit prices alongside the price used in your OPCC;
@@ -21,12 +20,12 @@ A bid schedule (takeoff) goes in; out come:
   page**;
 - the final **Export** section downloads the worksheet as an Excel workbook or a PDF.
 
+New worksheets start with P70 model unit prices, falling back to P50 if only
+its estimate is available. Selecting P50 or P70 updates every automatic worksheet
+unit price to that model. The worksheet displays **Your OPCC** after rounding,
+individual price choices, vendor quotes, fixed allowances and contingency.
 The original P80 totals, multiplier, calibration, bands and historical results
-remain unchanged as a baseline. New worksheets use `basis: "history"`: three
-recent matching projects' bidder medians, adjusted to the target bid year.
-Select the worksheet total card to use recent item medians or select P50 or P70 to use model prices. The third card always shows the current worksheet total, including priced lines, schedule contingencies and the construction contingency selected under Project details. The P50 and P70 project figures come from the model.
-Entered prices, selected bid references, vendor quotes and owner-set amounts are retained. Existing
-`p50`, `p70` and `p80` worksheets retain their original basis and meaning.
+are retained as a baseline.
 
 Every model price on the page is the production estimator's own number. The UI
 adds display, never a model price; your own prices in the worksheet are output
@@ -146,23 +145,23 @@ r = estimate(tab, items, n_bidders, market, to_year,
    and unit, and badges for not covered, low confidence, possible owner-set
    money, unclassified, **check** (low-confidence reading, with up to three
    one-click suggestions), **remembered** and **read by Claude**. **Change**
-   corrects the family or searches earlier public line items. An **Owner-set $**
-   column takes an allowance's amount at face value. A color guide above the
-   grid explains the tags currently present and what needs review.
+   corrects the family or searches earlier public line items. A color guide above
+   the grid explains the tags currently present and what needs review.
+   Review each item's description, unit and quantity here. The grid shows a
+   pricing summary for items that need input.
    **New item / Other — Engineer input**, in the suggestions or Change dialog,
-   is an explicit per-line choice when none fits. It leaves Your $/unit blank
-   after estimation; typed prices survive basis changes and re-estimation.
-   The request retains `pricing_mode: "engineer"` for the worksheet. This is
-   separate from automatic unclassified matches and does not change pricing
-   rules or promote a generic model reference into the user's OPCC.
+   is an explicit per-line choice when none fits.
 3. **Project details:** market (City / County or TxDOT), owner and work type
    (lists from the public lettings on record), bid date, **expected bidders**
-   (prefilled, editable, with the history it came from), an **Owner-set
-   amounts** box for every allowance line (see below), and a vendor-quote box
-   for every not-covered line.
+   (prefilled, editable, with the history it came from). At the bottom,
+   **Pricing inputs** lists the included items needing a price in takeoff order,
+   just above **Estimate**. Choose the mobilization percentage (4% to 15%, default
+   5%). Enter the assumed line total for Temporary Erosion Control, other
+   **Low confidence** items and **New item / Other**. For **Not covered**, enter
+   the quoted or assumed total. For **Owner-set**, use the amount specified on
+   the bid form. Complete the required inputs to enable **Estimate**.
 4. **Results:**
-   1. **Expected low bid (P50)** and **Recommended OPCC (P70)**, each with
-      its amount only. These are project-level comparisons, not unit-price controls.
+   1. Choose **P50** or **P70** for automatic unit prices in the worksheet.
    2. **User Manual:** the header opens `/manual.html` in a separate tab,
       keeping the current takeoff and worksheet in place. Definitions,
       probability diagrams, method, classification tags, field guidance,
@@ -173,20 +172,15 @@ r = estimate(tab, items, n_bidders, market, to_year,
    3. **Alerts** decided on the result's keys (no estimate, unpriced lines,
       not-covered lines, unpriced allowances, thin evidence), then the
       estimator's own warnings verbatim as notes.
-   4. **Not covered — get a vendor quote:** the lines, their class, the quotes,
-      and the complete totals (P50 + quotes, P70 + quotes) once every line has a
-      quote. P50 and P70 exclude these lines; the original P80 complete total is retained in the API.
-   5. **Low confidence:** each mobilization / general-condition class with our
-      amount at the P50 level, its share of P50, the earlier low bidders'
-      share-of-job range (p25–p75) and the dollar range it implies.
-   6. **OPCC worksheet** (right under the estimate, the centre of the page):
-      see below. The model's unit price per line is its P50-level price: a
-      line's market amount × (P50 − owner-set money) / market total, so the
-      model's lines add up to P50 exactly; owner-set lines stay at face value.
+   4. **OPCC worksheet** (right under the estimate, the centre of the page):
+      see below. The P50 line amount equals the line's market amount ×
+      (P50 − owner-set money) / market total. Divide by quantity to get the
+      P50 unit price. The P70 unit price applies the project multiplier to
+      the P50 unit price. Owner-set amounts are taken at face value.
       The ▸ on a line opens the reference projects behind its price.
-   7. **Competition:** the bidders used (and the rule's suggestion) and the
+   5. **Similar past projects:** see below.
+   6. **Competition:** the bidders used (and the rule's suggestion) and the
       discount factor with its table, bin and lettings.
-   8. **Similar past projects:** see below.
 5. **Export:** the OPCC worksheet as Excel (.xlsx) or PDF, from the single
    Export section. The workbook includes the summary, line details and
    reference projects (see below).
@@ -202,7 +196,7 @@ quantity and unit in one cell ("1,745 SY", "1745SY"), price and amount columns
 after the quantity, quantity-before-unit bid forms, wrapped descriptions, column
 headers and page footers.
 
-Low-confidence lines are marked **check** with the reasons: no item family
+Uncertain readings are marked **check** with the reasons: no item family
 matched, a weak match to the public price history (best history score under
 `matching.WEAK_MATCH`), no unit, no quantity, or the reader was unsure.
 Not-covered and owner-set lines have their own flags and are not marked. Each
@@ -314,22 +308,19 @@ appendix.
 
 ## OPCC worksheet
 
-The results' line table is the estimator's worksheet. Per line: item,
-description, quantity, unit; the **recent bid median** and the model unit prices at P50 and P70; the
-**reference range** — low, median and high of the line's reference projects'
-median-bidder unit prices, escalated to the bid year; the model's historical accuracy badge;
-**your unit price** (defaults to the selected recent bid median; quick picks: the model, the
-reference median, the most recent similar project's low bid, or any reference
-project's low or median bid); **your amount**; and a free-text **note** (filled
-in for you from a project pick, e.g. "used Coppell 2025 … median bid").
+The worksheet lists each item's description, quantity and unit. Compare the
+**Recent bid median** with both model unit prices and review the reference
+range and model accuracy. **Your $/unit** starts with the selected model price
+on eligible lines. Keep it, type a price, or select a reference for that item.
+The worksheet shows the resulting amount and a free-text note.
 
 `history_prices.py` selects at most one compatible pay item from each of three
 public projects in the same market, with precise bid dates strictly before
 the target date and no more than two calendar years old. Eligible projects
 within one year rank first. Specifications, units, material and operation must
 match; quantities, wording, dates and same owner inform the ordering. A pay
-item's median gives each distinct bidder one vote. Fewer than three matching
-projects leaves the default blank, with an engineer-input reason.
+item's median gives each distinct bidder one vote. The optional recent bid
+median requires three qualifying projects.
 
 `history_inflation.py` adjusts each selected median using annual matched-item
 price changes from earlier public bids in that market. Each year pair requires
@@ -339,12 +330,16 @@ are preserved in `worksheet.lines[].history_price` and the export appendix.
 The full method and its verification rules are registered in `docs/METHOD.md`
 section 1.5. This evidence is not a calibrated confidence percentage.
 
-References load asynchronously. Automatic prices stay blank until the current
-request finishes; errors stay visible. A delayed response cannot overwrite a
-typed price or a newer estimate. Re-estimation refreshes automatic history
-defaults and preserves deliberate selections, quotes, fixed amounts and notes.
-Mobilization, temporary erosion-control lump sums, and New item / Other still
-require the engineer's price. New worksheets default to **Up to a round number**. Users can change the rounding option and keep manually entered prices.
+Automatic model prices are available when the estimate returns. Historical
+references load separately. Switching model or re-estimating updates automatic
+prices and preserves typed prices, historical references chosen for individual
+items, vendor quotes, fixed amounts and notes. Choosing the current model
+under **Reference** returns that item to automatic model pricing.
+The worksheet calculates mobilization as the chosen percentage of the other
+construction line amounts before contingency. Entering a mobilization unit price
+overrides the percentage and carries across P50 and P70. Temporary erosion-control
+lump sums and New item / Other use the engineer's assumed total from **Pricing inputs**.
+New worksheets default to **Up to a round number**. Users can change the rounding option and keep manually entered prices.
 
 Lines where the model is weak are marked **needs your judgment**: fewer than
 3 references, a generic or unclassified match, lump sums, low confidence or
@@ -353,7 +348,8 @@ that need your judgment" filters to them and opens their references.
 
 **Your OPCC** = your line amounts (owner-set allowances at face value, vendor
 quotes as given) + an optional contingency %, shown next to the model's P50 and
-trial P70 with the differences. Construction Contingency remains a separate
+trial P70 with the differences. **Your OPCC (priced lines only)** identifies
+a worksheet with missing prices. Construction Contingency remains a separate
 allowance for scope and site uncertainty; the P70 margin is not a recommended
 contingency percentage.
 
@@ -393,8 +389,8 @@ cash-allowance wording) or it is worded as the owner's money ("owner's
 reserve", "owner directed work" -- but not owner-furnished material, which
 bidders still price to install).
 
-- **Entering the amount:** the Owner-set amounts box in Project details (or the
-  grid's "Owner-set $" column). It is passed to the estimator as
+- Enter the allowance in **Pricing inputs** at the bottom of **Project details**.
+  It is passed to the estimator as
   `run_schedule()` passes owner-set money (`amount` + `owner_fixed`), so it goes
   in at face value, outside the discount and the centring.
 - **Importing it:** an uploaded takeoff's amount / total / extended column (else
