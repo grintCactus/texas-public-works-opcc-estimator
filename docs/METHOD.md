@@ -1264,3 +1264,36 @@ Registered 2026-11-29T01:01:59+00:00, before building or scoring this candidate.
 - Compare against the publicly identified original base low bidder on the identical eligible lines only. Report the lowest eligible basket separately if its bidder differs. Never fill missing quantities or eligible prices with zero. Hold incomplete comparisons and report their count and reason. Prior inspected sources, including Mansfield, are retrospective examples.
 - Required functional gate: excluded lines receive no model price. Changing every excluded quotation must leave all fitted parameters, chosen comparables, eligible line prices and percentiles unchanged. Verify mixed-unit and all-excluded schedules and date isolation.
 - Adoption requires better paired forward unit accuracy (median absolute percentage error), no worse project P50 median absolute percentage error or P80 median overshoot conditional on covering the bid, and at least 80 percent P80 coverage on the same eligible jobs. Report the denominator, held jobs, project source and independent validation limits. Without sufficient comparable evidence, keep the candidate available for review and retain the published baseline.
+
+### Run the candidate
+
+Build the candidate in a fresh output directory from the public contractor panel. For a takeoff with item types already assigned, supply an ISO bid date, the assumed bidder count, the market and the items. The existing web worksheet continues to use the published estimator.
+
+```sh
+python src/eligible_corpus.py data/clean/master_panel.csv reports/eligible-units
+python src/eligible_estimator.py reports/eligible-units request.json --output estimate.json
+```
+
+For example, a municipal request can contain both a pipe and mobilization.
+
+```json
+{
+  "bid_date": "2026-11-24",
+  "n_bidders": 5,
+  "market": "municipal",
+  "items": [
+    {"row_id": "106", "item_no": "106", "description": "8 inch PVC SDR-26 sanitary sewer pipe", "family": "sanitary_pipe", "size_in": 8, "unit": "LF", "quantity": 1450},
+    {"row_id": "101", "item_no": "101", "description": "Mobilization", "unit": "LS", "quantity": 1}
+  ]
+}
+```
+
+The estimate lists every input row. An excluded row has no model unit price at any percentile. Each available project percentile totals only the eligible units. An unresolved eligible line or insufficient prior calibration leaves a hold reason in the output. Separate engineer-entered amounts can still be part of an issued OPCC. They do not enter this fit or its comparison with the original bid tab.
+
+### Scope audit amendment
+
+Registered 2026-11-29T01:16:27Z after the first six-case retrospective replay and before any amended forecast. The same six previously inspected cases remain a retrospective check. Keep the first forecasts and their scores. Keep the existing adoption rule and the published baseline.
+
+- Separate inflation matches by normalized payment unit, even when an archived municipal item key combines identical descriptions across units. Preserve the payment scale.
+- The published P80 guard's initial 16 percent miss target was selected after observing whole-bid results. Set the candidate's initial and target miss rate to the nominal 20 percent specified by P80. Preserve the adaptive update. Its step is the reciprocal of the number of eligible, completely priced calibration lettings in the same market in the prior 365 days, floored at the pre-existing 40-letting minimum sample size. Bound the selected empirical rank between the smallest observed residual and the nominal 20th percentile. No whole-bid guard setting, history or score supplies a value for this update.
+- A declared but unconfirmed base/alternate section must hold a comparison. A confirmed alternate is outside a base bid. Forward every estimate-time exclusion flag to the retrospective estimator. Require a test for flags, unknown sections, mixed-unit inflation and independence from the production guard settings. Review the archived eligibility and replay the unchanged six cases using fresh output files. Do not select settings by the resulting errors.
