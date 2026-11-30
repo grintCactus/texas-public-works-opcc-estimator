@@ -177,6 +177,12 @@ def start_background_load() -> threading.Thread:
         # the per-line references (one more read of master_panel.csv);
         # estimates are served meanwhile
         ENGINE.load_references()
+        # the tables as they stood on a PAST bid date (prices from earlier
+        # bids only; owner, 2026-11-29); a past-date request waits for them
+        try:
+            ENGINE.load_asof()
+        except Exception as e:  # noqa: BLE001 - built again on first use
+            log.warning("as-of-date tables failed: %s", e)
         # where each public letting sits in master_panel.csv, so a full bid
         # tabulation opens without reading the whole file
         try:
@@ -481,7 +487,7 @@ def r_classify(req):
                             "(%d). Split the takeoff into parts."
                        % (len(lines), MAX_TAKEOFF_LINES))
     try:
-        out = ENGINE.classify(lines, market)
+        out = ENGINE.classify(lines, market, d.get("bid_date"))
         # public mode: the corrections the browser keeps, for this request
         # only; locally: the memory under ui/.local/
         corr = (intake.BrowserCorrections(d.get("corrections"),

@@ -2658,7 +2658,9 @@ function renderResult() {
     + (i.owner_label ? ' \u00b7 ' + i.owner_label : '')
     + (i.work_type_label ? ' · ' + i.work_type_label : '')
     + ' · bid ' + (i.bid_date || 'date not given') + ' · ' + i.n_bidders + ' bidders ('
-    + (i.bidders_source === 'rule N1' ? 'suggested' : 'yours') + ')';
+    + (i.bidders_source === 'rule N1' ? 'suggested' : 'yours') + ')'
+    // a past bid date: priced from the bids before it only (owner, 2026-11-29)
+    + (r.as_of ? ' · prices from bids before ' + r.as_of : '');
   renderHeadline(r);
   renderWarnings(r);
   renderLines(r);
@@ -3346,6 +3348,8 @@ function renderWsTotals(r) {
       : 'Model prices unavailable' }),
     S.ws.refsError && worksheetBasis() === 'history'
       ? el('span', { class: 'warnnote', text: 'Recent bids could not be loaded; check missing prices.' }) : null,
+    r.as_of ? el('div', { class: 'dim small', text: 'Priced as of your bid date: only bids before ' + r.as_of
+      + ' count, so a past job is not priced from its own bids; a line with no earlier bids is left to you.' }) : null,
     laterLinesNote(r),
   ]);
   const vs = (m) => {

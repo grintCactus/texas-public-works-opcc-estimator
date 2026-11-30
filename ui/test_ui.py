@@ -101,7 +101,8 @@ def direct(items, n=4, market="municipal", bid_date="2026-03-02", owner="",
     q = ENG._request({"market": market, "n_bidders": n, "items": items,
                       "bid_date": bid_date})
     its, _ = ENG.build_items(q["raw"], market)
-    return E.estimate(ENG.tab, its, n, market,
+    # a past bid date: the tables as they stood that day, as the app prices
+    return E.estimate(E.tables_for(ENG.tab, bid_date), its, n, market,
                       bid_date[:4] if bid_date else None,
                       {"date": bid_date, "owner": owner or None,
                        "work_type": work_type})
@@ -1043,8 +1044,9 @@ class SimilarProjects(unittest.TestCase):
         its, _ = ENG.build_items(q["raw"], market)
         tgt = {"date": bid_date, "owner": owner or None,
                "work_type": work_type}
-        return its, tgt, E.estimate(ENG.tab, its, n, market, bid_date[:4],
-                                    tgt)
+        # a past bid date: the tables as they stood that day, as the app prices
+        return its, tgt, E.estimate(E.tables_for(ENG.tab, bid_date), its, n,
+                                    market, bid_date[:4], tgt)
 
     CASES = (dict(market="municipal", owner="frisco", work_type="drainage",
                   bid_date="2024-03-01"),
@@ -1059,8 +1061,10 @@ class SimilarProjects(unittest.TestCase):
         for kw in self.CASES:
             with self.subTest(**kw):
                 its, tgt, r = self._raw(**kw)
-                sc = ENG.comparable_scores(r, its, kw["market"], tgt,
-                                           kw["bid_date"][:4], 4)
+                ENG._asof_wait(kw["bid_date"])
+                with ENG._lock, ENG._dated(kw["bid_date"]):
+                    sc = ENG.comparable_scores(r, its, kw["market"], tgt,
+                                               kw["bid_date"][:4], 4)
                 ctx = ENG.tab.comparables[kw["market"]].ctx
                 rank = sorted(sc, key=lambda pk: (
                     -sc[pk]["S"],
@@ -1086,12 +1090,16 @@ class SimilarProjects(unittest.TestCase):
         for kw in self.CASES:
             with self.subTest(**kw):
                 its, tgt, r = self._raw(**kw)
-                v = ENG._cmp_view(r, its, kw["market"], tgt,
-                                  kw["bid_date"][:4], 4)
-                self.assertEqual(ENG.price_at(v, kw["market"], tgt)["cmp"],
-                                 r["comparables"]["cmp"])
-                one = ENG.price_at(v, kw["market"], tgt,
-                                   only=r["comparables"]["comps"][0])
+                # inside a request the engine reads the tables of the bid
+                # date (as of that day when it is past), as the app does
+                ENG._asof_wait(kw["bid_date"])
+                with ENG._lock, ENG._dated(kw["bid_date"]):
+                    v = ENG._cmp_view(r, its, kw["market"], tgt,
+                                      kw["bid_date"][:4], 4)
+                    self.assertEqual(ENG.price_at(v, kw["market"], tgt)["cmp"],
+                                     r["comparables"]["cmp"])
+                    one = ENG.price_at(v, kw["market"], tgt,
+                                       only=r["comparables"]["comps"][0])
                 self.assertEqual(one["n_comps"], 1)
                 self.assertEqual(one["comps"], r["comparables"]["comps"][:1])
 
@@ -1772,28 +1780,64 @@ class LaterReferences(unittest.TestCase):
         return {x["row_id"]: x for x in
                 ENG.worksheet_refs(app._plain_request(req))["lines"]}
 
-    def test_a_past_bid_date_lists_the_later_projects_marked(self):
+    def test_a_past_bid_date_uses_and_lists_only_earlier_projects(self):
+        # owner, 2026-11-29: a past job is priced as of its bid date, so no
+        # project bid on or after it is in a price or in a list
         now, old = self.refs("2027-01-04"), self.refs("2019-01-02")
         self.assertTrue(all(x["n_later"] == 0 and x["later"] == []
                             for x in now.values()))
-        moved = [k for k, x in old.items() if x["n_later"] and now[k]["n_refs"]]
-        self.assertTrue(moved)
-        for k in moved:
-            with self.subTest(row=k):
-                self.assertTrue(old[k]["later"])
-                self.assertTrue(all(p["later"] for p in old[k]["later"]))
-                # listed (before the bid date) and marked (on or after it)
-                # never overlap
-                self.assertTrue(all(p["date"] >= "2019-01-02"
-                                    for p in old[k]["later"]))
-                self.assertTrue(all(p["date"] < "2019-01-02"
-                                    for p in old[k]["picks"]))
+        self.assertTrue(all(x["n_later"] == 0 and x["later"] == []
+                            for x in old.values()))
+        self.assertTrue(all(p["date"] < "2019-01-02" for x in old.values()
+                            for p in x["picks"]))
+        self.assertTrue(any(x["n_refs"] for x in old.values()))
 
     def test_page_lists_them_last_and_says_so(self):
         js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
         self.assertIn("((x && x.later) || []).forEach((pk, i) => {", js)
         self.assertIn("function laterLinesNote(r)", js)
         self.assertIn("(r.references || []).concat(r.later_references || [])", js)
+
+
+# ===========================================================================
+class AsOfBidDate(unittest.TestCase):
+    """A past bid date is priced as the back-test prices a letting: only bids
+    dated before it (owner, 2026-11-29: "it would reference its own price --
+    an estimate made with the answer in hand"; with no earlier history a line
+    has no price and is the user's)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ENG.load_asof()
+        if not ENG.asof_state["ready"]:
+            raise RuntimeError(ENG.asof_state["error"])
+
+    def test_a_past_date_is_priced_as_of_that_day(self):
+        late = ENG._latest_letting()
+        r = estimate(CREEK, 4, "municipal", "2025-03-10")
+        self.assertEqual(r["as_of"], "2025-03-10")
+        self.assertLess("2025-03-10", late)
+        f = estimate(CREEK, 4, "municipal", "2027-01-04")
+        self.assertIsNone(f["as_of"])
+        d = direct(CREEK, bid_date="2025-03-10")
+        self.assertEqual(r["headline"]["p50"], d["expected_low"])
+
+    def test_no_earlier_history_is_your_price(self):
+        line = item("8 inch Water Pipe Installed by Pipe Bursting, HDPE DR 9",
+                    "LF", 5000, 1)
+        early = ENG.classify([line], "municipal", "2017-06-01")[0]
+        late = ENG.classify([line], "municipal", "2026-11-29")[0]
+        self.assertEqual(early["needs_price"], "no_history")
+        self.assertIsNone(late["needs_price"])
+        r = estimate([line, item("Block Sodding", "SY", 900, 2)], 4,
+                     "municipal", "2017-06-01")
+        self.assertEqual(r["lines"][0]["status"], "unpriced")
+        self.assertIsNone(r["lines"][0]["unit_price_p50"])
+
+    def test_the_page_says_so(self):
+        js = open(os.path.join(HERE, "static", "app.js"), encoding="utf-8").read()
+        self.assertIn("' · prices from bids before ' + r.as_of", js)
+        self.assertIn("Priced as of your bid date: only bids before ", js)
 
 
 # ===========================================================================

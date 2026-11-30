@@ -638,6 +638,9 @@ SEMANTIC_SAME_SETTINGS = {"emb": "semantic_desc_vectors.npy", "index": "semantic
                           "min_muni_lettings": 100}   # agent_sem2 SEM75_H100
 SEMANTIC_SAME = dict(SEMANTIC_SAME_SETTINGS)   # ON since 2026-11-29 (owner's decision; agent sem2, local)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
+# the pass's dated tier notes (calibrate_forward): a NEW schedule with a PAST bid date reads the factors as they stood
+# that day (AsOfSource; the owner, 2026-11-29: no price from the job's own bids or later ones)
+TIER_NOTES_FILE = "estimator_tier_notes.csv"
 ELIGIBLE_PARTS = ("disc", "d1", "cmp", "index", "refs")
 # The owner (2026-11-29): "lump sums are mine: the model leaves them out, I enter them myself." LS_USER_PRICED:
 # estimate() prices no lump-sum line (scope_lump_sum), unless it carries owner-set money; the web app asks for the
@@ -4624,10 +4627,37 @@ class TierFactors:
         self.sums = {}               # market -> [W_t, S_t dicts, W, S]
         self.upto = None
         self.final = None            # loaded from a file (a NEW schedule)
+        self.log = []                # every note, for TIER_NOTES_FILE
 
     def note(self, D, market, obs):
         for t, w, x in obs:
             self.pending.append((D, market, t, w, x))
+            self.log.append((D, market, t, w, x))
+
+    def write_notes(self, path):
+        """Every note of the pass, dated: TierFactors.at_notes reads the
+        factors as they stood on any date from them."""
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            wr = csv.writer(f)
+            wr.writerow(["date", "market", "tier", "weight", "x"])
+            for D, mk, t, w, x in self.log:
+                wr.writerow([D, mk, t, repr(w), repr(x)])
+
+    @staticmethod
+    def read_notes(path):
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            return [(r["date"], r["market"], r["tier"], float(r["weight"]),
+                     float(r["x"])) for r in csv.DictReader(f)]
+
+    @classmethod
+    def at_notes(cls, notes):
+        """A fresh state fed with dated notes: at(D, ...) reads the notes
+        dated strictly before D (any D, in any order: one state per D)."""
+        tf = cls()
+        tf.pending = list(notes)
+        return tf
 
     def _advance(self, D):
         keep = []
@@ -4897,6 +4927,137 @@ class ForwardTables:
             self.ref_tok_m = _FwdMap(muni_kinds["tok"], D)
             self.ref_band_m = _FwdMap(muni_kinds["band"], D)
             self.ref_m = _FwdMap(muni_kinds["fam"], D)
+
+
+class AsOfSource:
+    """A NEW schedule with a PAST bid date, priced as the back-test prices a
+    letting (the owner, 2026-11-29: a past job priced from its own bids is "an
+    estimate made with the answer in hand"; a line with no earlier history has
+    no price and is the user's).  calibrate_forward's own setup, built once
+    over the published pool; tables(D) is ForwardTables at D, configured as
+    the pass configures it: every reference cell (word, band, family and the
+    municipal-only ones), the size cells, the same-item and semantic tiers,
+    the escalation index, the discount, TxDOT's D1 and the tier factors read
+    only lettings dated strictly before D.  The published calibration (the
+    P50 level and the P70/P80 divisors, fitted over the whole history) stays.
+    `tab` is the published Tables (attach_v2f1f2 done): its comparables pools,
+    T1 records, size maps and low-confidence history are shared."""
+
+    def __init__(self, tab):
+        import time as _time
+        t0 = _time.time()
+        self.tab = tab
+        avail = _letting_dates()
+        self.avail = avail
+        dates = [v for v in avail.values() if v != NEVER]
+        self.latest = max(dates) if dates else None
+        self.findex = _ForwardIndex(avail, eligible="index" in ELIGIBLE_FITS)
+        sizes = [] if SIZE_FALLBACK else None
+        pool = _reference_pool(sizes)
+        if "refs" in ELIGIBLE_FITS:
+            keep_ = [i for i, r in enumerate(pool)
+                     if eligible_line(r[2], r[3], r[9])]
+            pool_c = [pool[i] for i in keep_]
+            sizes_c = [sizes[i] for i in keep_] if sizes is not None else None
+            del keep_
+        else:
+            pool_c, sizes_c = pool, sizes
+        self.cells = _reference_cells(pool_c, sizes_c, avail)
+        self.tok_sz = getattr(tab, "tok_sz", None)
+        if SIZE_MATCH and self.tok_sz is None:
+            self.tok_sz, _ = _sm_sizes(pool, sizes, pool_c, sizes_c)
+        self.kinds = _forward_kinds(self.cells, avail)
+        self.kinds_m, _ = muni_forward_kinds(pool_c, avail)
+        self.sem_kind = None
+        if SEMANTIC_SAME:
+            self.sem_kind = _FwdKind(_desc_cells(pool_c), "desc", 1, avail)
+            self.sem_kind.muni = {r[1] for r in pool_c if r[0] == "municipal"}
+        if "disc" in ELIGIBLE_FITS:
+            # the per-letting totals calibrate_forward's discount refit reads
+            lets = collections.defaultdict(
+                lambda: {"bt": collections.defaultdict(float), "win": set(),
+                         "mk": "", "prices": collections.defaultdict(list)})
+            _eu_on = bool(ELIGIBLE_FITS & {"disc", "d1"})
+            for mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr in pool:
+                if q is None or q <= 0:
+                    continue
+                d = lets[pk]
+                d["mk"] = mk
+                d["bt"][b] += q * u
+                k = (fam, un, sz, qty_shape.band_of(q), dn)
+                d["prices"][k].append(u)
+                if _eu_on and eligible_line(fam, un, dn):
+                    eu_ = d.setdefault("eu", {}).setdefault(
+                        k, collections.defaultdict(float))
+                    eu_[b] += q * u
+                if w:
+                    d["win"].add(b)
+            self.fdisc = _ForwardDiscountE(lets, avail)
+            del lets
+        else:
+            self.fdisc = _ForwardDiscount(avail)
+        del pool, pool_c
+        self.tier_notes = (TierFactors.read_notes(os.path.join(
+            CLEAN, TIER_NOTES_FILE)) if TIER_FACTORS else None)
+        self.seconds = _time.time() - t0
+
+    def past(self, D):
+        """True when some letting of the history is dated on or after D: the
+        published tables would then price from bids at or after the bid
+        date."""
+        return bool(D and self.latest and D <= self.latest)
+
+    def tables(self, D):
+        tab = self.tab
+        pooled, muni = self.fdisc.at(D)
+        ft = ForwardTables(tab, self.kinds, self.cells["tok_inv"], D,
+                           self.findex.at(D), pooled, muni, self.cells["size"],
+                           getattr(tab, "comparables", None),
+                           getattr(tab, "t1", None), muni_kinds=self.kinds_m)
+        ft.lowconf = getattr(tab, "lowconf", None)
+        if self.tier_notes is not None:
+            ft.tier_factors = TierFactors.at_notes(self.tier_notes)
+        else:
+            ft.tier_factors = getattr(tab, "tier_factors", None)
+        ft.tok_kind = self.kinds["tok"]
+        ft.tok_sz = self.tok_sz
+        ft.tok_inv_all = self.cells.get("tok_inv_all")
+        ft.sem_kind = self.sem_kind
+        ft.market_level = (getattr(tab, "market_level", None)
+                           if MUNI_TXDOT_LEVEL else None)
+        ft.calib = tab.calib
+        ft.as_of = D
+        return ft
+
+
+_ASOF_SOURCE = None
+
+
+def as_of_source(tab):
+    """This process's one AsOfSource, built on first use (the history files
+    do not change while it runs; `tab` lends its comparables pools, T1
+    records, size maps and calibration)."""
+    global _ASOF_SOURCE
+    if _ASOF_SOURCE is None:
+        _ASOF_SOURCE = AsOfSource(tab)
+    return _ASOF_SOURCE
+
+
+def tables_for(tab, D):
+    """The tables a NEW schedule bid on D is priced from (the owner,
+    2026-11-29: a past job is never priced from its own bids or later ones):
+    the published `tab` when every letting of the history is dated before D
+    (or no date is given), else the tables as they stood on D."""
+    if not D:
+        return tab
+    if _ASOF_SOURCE is not None:
+        latest = _ASOF_SOURCE.latest
+    else:
+        dates = [v for v in _letting_dates().values() if v != NEVER]
+        latest = max(dates) if dates else None
+    if latest is None or D > latest:
+        return tab
+    return as_of_source(tab).tables(D)
 
 
 def _guard_step(alpha, errs, gamma, target=GUARD_TARGET,
@@ -5312,6 +5473,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     if write and tfs is not None:            # round 31: a NEW schedule's factors
         tfs.write(os.path.join(CLEAN, TIER_FILE), TIER_FACTORS["markets"],
                   TIER_FACTORS.get("k", 5.0))
+        tfs.write_notes(os.path.join(CLEAN, TIER_NOTES_FILE))   # AsOfSource
     if write and "disc" in ELIGIBLE_FITS:
         # round 30: the discount tables a NEW schedule reads (Tables)
         pooled_, muni_ = fdisc.at(NEVER)
@@ -7195,6 +7357,7 @@ def run_schedule(path, n_bidders, market="municipal", to_year=None,
     if tab.missing:
         print("MISSING INPUTS:", tab.missing)
     tab.attach_v2f1f2()
+    tab = tables_for(tab, bid_date)      # a past bid date: as of that day
     target = {"date": bid_date, "owner": owner, "work_type": work_type or ""}
     r = estimate(tab, items, n_bidders, market, to_year, target)
     print_uncovered(r)

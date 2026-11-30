@@ -47,6 +47,7 @@ import resource
 import statistics
 import subprocess
 import sys
+import contextlib
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -1201,6 +1202,13 @@ class ProductionEngine:
         self.info: Dict[str, Any] = {}
         self._owners: Dict[str, list] = {}
         self._work_types: Dict[str, list] = {}
+        #: PAST bid dates: the tables as they stood that day (AsOfSource;
+        #: owner, 2026-11-29: no price from the job's own bids or later ones)
+        self._asof_src = None
+        self._asof_ready = threading.Event()
+        self._asof_cache: Dict[str, Any] = {}
+        self.asof_state = {"ready": False, "loading": False, "error": "",
+                           "load_s": None, "latest": None}
 
     # -- loading ------------------------------------------------------------
     def load(self):
@@ -1251,6 +1259,101 @@ class ProductionEngine:
                 self.state.update(ready=False, loading=False,
                                   error="%s: %s" % (type(e).__name__, e))
         return self
+
+    def load_asof(self):
+        """The tables a PAST bid date is priced from (estimate_low_bid.
+        AsOfSource: the back-test's own setup), built once in the background
+        after the estimator is ready; a past-date request waits for it."""
+        E = self.require()
+        with self._lock:
+            if self.asof_state["ready"] or self.asof_state["loading"]:
+                return self
+            self.asof_state.update(loading=True, error="")
+            tab = self.tab
+        try:
+            src = E.as_of_source(tab)       # shared with run_schedule
+            with self._lock:
+                self._asof_src = src
+                self.asof_state.update(ready=True, loading=False,
+                                       load_s=round(src.seconds, 1),
+                                       latest=src.latest)
+            log.info("as-of-date tables ready: %.1fs, history through %s",
+                     src.seconds, src.latest)
+        except Exception as e:  # noqa: BLE001
+            log.exception("as-of-date tables failed to load")
+            with self._lock:
+                self.asof_state.update(ready=False, loading=False,
+                                       error="%s: %s" % (type(e).__name__, e))
+        finally:
+            self._asof_ready.set()
+        return self
+
+    def _latest_letting(self):
+        """The newest letting date of the history (the undated sentinel
+        NEVER is not a date)."""
+        src = self._asof_src
+        if src is not None:
+            return src.latest
+        late = getattr(self, "_latest_cache", None)
+        if late is None:
+            E = _E()
+            av = getattr(self.panel, "avail", None) or {}
+            dates = [d for d in av.values()
+                     if d and d[:1].isdigit() and d != E.NEVER]
+            late = self._latest_cache = max(dates) if dates else ""
+        return late or None
+
+    @contextlib.contextmanager
+    def _dated(self, bid_date):
+        """Call with the lock held. A PAST bid date (a letting of the history
+        is dated on or after it): the whole request -- prices, references,
+        the your-price check -- runs on the tables as they stood that day, so
+        nothing is priced from the job's own bids or later ones, and a line
+        with no earlier history has no price (owner, 2026-11-29). A later
+        date, or none: the published tables, unchanged."""
+        if not self._past(bid_date):
+            yield None
+            return
+        src = self._asof_src
+        if src is None:
+            raise EngineNotReady(self.asof_state["error"] or
+                                 "the history as of past bid dates is still "
+                                 "loading; try again in a moment")
+        ft = self._asof_cache.get(bid_date)
+        if ft is None:
+            ft = src.tables(bid_date)
+            if len(self._asof_cache) >= 8:
+                self._asof_cache.pop(next(iter(self._asof_cache)))
+            self._asof_cache[bid_date] = ft
+        pub = self.tab
+        self.tab = ft
+        try:
+            yield ft
+        finally:
+            self.tab = pub
+
+    def _past(self, bid_date):
+        latest = self._latest_letting()
+        return bool(bid_date and latest and bid_date <= latest)
+
+    def _asof_wait(self, bid_date):
+        """Before the lock: a past bid date needs the as-of tables; build them
+        now if nothing has started them, else wait for the builder."""
+        if not self._past(bid_date) or self._asof_src is not None:
+            return
+        if not self.asof_state["loading"] and not self._asof_ready.is_set():
+            self.load_asof()
+        else:
+            self._asof_ready.wait(180)
+
+    @staticmethod
+    def _bid_date_of(payload):
+        """The request's bid date as _request reads it (only the date: the
+        whole request is checked once, in _run)."""
+        try:
+            return _iso_date((payload or {}).get("bid_date"))
+        except Exception:  # noqa: BLE001 - _run reports a bad request itself
+            return None
 
     def require(self):
         if not self.state["ready"]:
@@ -1536,12 +1639,15 @@ class ProductionEngine:
         p = _f((r or {}).get("price"))
         return None if (p and p > 0) else "no_history"
 
-    def classify(self, lines, market="municipal"):
+    def classify(self, lines, market="municipal", bid_date=None):
         _E()
         if market not in MARKETS:          # "not sure": the default market
             market = "municipal"
         out = []
-        with self._lock:
+        bd = bid_date if isinstance(bid_date, str) and \
+            re.match(r"^\d{4}-\d{2}-\d{2}$", bid_date) else None
+        self._asof_wait(bd)
+        with self._lock, self._dated(bd):
             for ln in lines or []:
                 c = self.classify_one(ln.get("description"), ln.get("unit"),
                                       ln.get("family"), market,
@@ -1679,7 +1785,8 @@ class ProductionEngine:
         E = self.require()
         payload = dict(payload, n_bidders=N1_DEFAULT)
         q = self._request(payload)
-        with self._lock:
+        self._asof_wait(q["bid_date"])
+        with self._lock, self._dated(q["bid_date"]):
             items, _ = self.build_items(q["raw"], q["market"])
             to_year = q["bid_date"][:4] if q["bid_date"] else None
             target = {"date": q["bid_date"], "owner": q["owner"] or None,
@@ -1932,9 +2039,12 @@ class ProductionEngine:
     def estimate(self, payload):
         self.require()
         t0 = time.time()
-        with self._lock:
+        bd = self._bid_date_of(payload)
+        self._asof_wait(bd)
+        with self._lock, self._dated(bd) as asof:
             q, items, cls, r, to_year, target, bidders = self._run(payload)
             out = self._result(r, q, items, cls, to_year, target, bidders)
+            out["as_of"] = asof.as_of if asof is not None else None
         out["elapsed_s"] = round(time.time() - t0, 3)
         return out
 
@@ -2721,6 +2831,11 @@ class ProductionEngine:
         cell's price times the trace's factors gives the trace's price."""
         E = _E()
         tab = self.tab
+        if (getattr(E, "MUNI_CELLS", False) and market == "municipal"
+                and getattr(tab, "ref_m", None) is not None):
+            # MC: a municipal line reads the municipal-only cell where it has
+            # enough lettings, as estimate() does (rows say cell_market)
+            tab = E._MuniView(tab)
         pk = t.get("price_key")
         family, unit = it.get("family") or "", it.get("unit") or ""
         q = _f(it.get("quantity"), 0.0) or 0.0
@@ -2828,7 +2943,9 @@ class ProductionEngine:
         if not self.refs_state["ready"]:
             raise EngineNotReady(self.refs_state["error"] or
                                  "the reference index is still loading")
-        with self._lock:
+        bd = self._bid_date_of(payload)
+        self._asof_wait(bd)
+        with self._lock, self._dated(bd):
             q, items, cls, r, to_year, target, bidders = self._run(payload)
             for i, c in enumerate(cls):
                 if c["row_id"] == str(row_id):
@@ -2843,7 +2960,9 @@ class ProductionEngine:
             raise EngineNotReady(self.refs_state["error"] or
                                  "the reference index is still loading")
         out = []
-        with self._lock:
+        bd = self._bid_date_of(request)
+        self._asof_wait(bd)
+        with self._lock, self._dated(bd):
             q, items, cls, r, to_year, target, bidders = self._run(request)
             for i, c in enumerate(cls):
                 x = self._references_for(i, q, items, cls, r, to_year, target)
@@ -2867,7 +2986,9 @@ class ProductionEngine:
             raise EngineNotReady(self.refs_state["error"] or
                                  "the reference index is still loading")
         out = []
-        with self._lock:
+        bd = self._bid_date_of(request)
+        self._asof_wait(bd)
+        with self._lock, self._dated(bd):
             q, items, cls, r, to_year, target, bidders = self._run(request)
             hints = self.unit_hints(q, items, cls, r, to_year, target, bidders)
             for i, c in enumerate(cls):
@@ -3037,9 +3158,18 @@ class ProductionEngine:
         kind, key, row = cell["kind"], cell["key"], cell["row"]
         idx = self.refs.members(kind, key)
         ents = self.refs.entries(idx)
+        if (row or {}).get("cell_market") == "municipal":
+            ents = [e for e in ents if e["market"] == "municipal"]   # MC
         published = _f(row.get("price_median"))
         from_rows = (statistics.median(e["median_unit"] for e in ents)
                      if ents else None)
+        obs = self._asof_obs(kind, key, row, D)
+        if obs is not None:
+            # a past bid date: the cell as it stood that day -- its own
+            # lettings before D, whose median is its price
+            keep = {o[1] for o in obs}
+            ents = [e for e in ents if e["key"] in keep]
+            from_rows = statistics.median(o[2] for o in obs) if obs else None
         # the trace's own factors, in item_market_price's order
         price = published
         steps = []
@@ -3132,6 +3262,8 @@ class ProductionEngine:
             # tables hold every public bid): listed last, marked (owner,
             # 2026-11-29: a priced line showed no reference at all)
             is_later = date >= D
+            if is_later and getattr(self.tab, "as_of", None):
+                continue        # priced as of D: not in the price, not listed
             if is_later:
                 later += 1
             y = e["year"]
@@ -3480,6 +3612,19 @@ class ProductionEngine:
                     hidden_later=later,
                     hidden_undated=undated)
 
+    def _asof_obs(self, kind, key, row, D):
+        """On a past bid date's tables: (date, letting, price, quantity, year)
+        of the cell's lettings before D, which its price is the median of;
+        None on the published tables."""
+        tab = self.tab
+        if not getattr(tab, "as_of", None):
+            return None
+        muni = (row or {}).get("cell_market") == "municipal"
+        name = {"tok": "ref_tok", "band": "ref_band", "fam": "ref"}.get(kind)
+        fmap = getattr(tab, (name + "_m") if muni else name, None) if name else None
+        fk = getattr(fmap, "fk", None)
+        return fk.obs(key, D) if fk is not None else None
+
     def _ref_rows(self, ents, it, market, to_year, D, target):
         """The reference rows of entries, as _references_for lists them
         (newest and best-matching first; lettings dated on or after D, and
@@ -3501,6 +3646,8 @@ class ProductionEngine:
             # tables hold every public bid): listed last, marked (owner,
             # 2026-11-29: a priced line showed no reference at all)
             is_later = date >= D
+            if is_later and getattr(self.tab, "as_of", None):
+                continue        # priced as of D: not in the price, not listed
             if is_later:
                 later += 1
             y = e["year"]
