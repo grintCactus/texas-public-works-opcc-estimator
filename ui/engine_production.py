@@ -80,22 +80,25 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: a user could know before the bid (rule N1, the page's own suggestion; the owner,
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
-#: forward run with BIDDER_COUNT = "n1" (p50fix/noprice/fwd/fwd_np_n1.json: size
-#: match + semantic tier with its 100-letting start + TxDOT's recent-window blend;
-#: lines the model cannot price out of both sides and out of the comparables, no
-#: letting dropped for them -- the owner's rule of 2026-11-29).
+#: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
+#: expected discount): batch 4, 2026-11-30, p50fix/agent_integrator/fwd/fwd_STACKB_ef.json
+#: (score/acc_for_ui_STACKB_ef.json) -- tier factors by evidence age, the expected
+#: discount, the city's 730-day P70, the TxDOT semantic tier with a shared word,
+#: the city semantic guards and order, city recent prices, TxDOT's recent window
+#: on the published tables -- on top of size match, the semantic tier (100-letting
+#: start), TxDOT's recent-window blend and the no-price rule of 2026-11-29.
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 236, "p50_median_error": 0.177,
-                  "p80_under": 0.127, "median_overshoot": 0.424,
-                  "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out, no typical-line fill; local)"},
+                  "lettings": 236, "p50_median_error": 0.166,
+                  "p80_under": 0.119, "median_overshoot": 0.395,
+                  "as_of": "2026-11-30 (expected bidders; batch 4 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
-              "lettings": 802, "p50_median_error": 0.149,
-              "p80_under": 0.130, "median_overshoot": 0.331,
-              "as_of": "2026-11-29 (expected bidders; rounds 30-31, size match, semantic tier, TxDOT recent prices, no-price lines out, no typical-line fill; local)"},
+              "lettings": 802, "p50_median_error": 0.146,
+              "p80_under": 0.130, "median_overshoot": 0.316,
+              "as_of": "2026-11-30 (expected bidders; batch 4 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -104,8 +107,8 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7585], [0.85, 0.6822], [0.9, 0.572], [0.95, 0.4788], [1.0, 0.4153], [1.05, 0.3432], [1.1, 0.2839], [1.15, 0.2542], [1.2, 0.1949], [1.25, 0.161], [1.3, 0.1229], [1.35, 0.1144], [1.4, 0.1017], [1.45, 0.089], [1.5, 0.089], [1.55, 0.0763], [1.6, 0.0763], [1.65, 0.0678], [1.7, 0.0678], [1.75, 0.0551], [1.8, 0.0508], [1.85, 0.0508], [1.9, 0.0381], [1.95, 0.0381], [2.0, 0.0339]],
-    "txdot": [[0.8, 0.8005], [0.85, 0.7257], [0.9, 0.6372], [0.95, 0.5611], [1.0, 0.49], [1.05, 0.4002], [1.1, 0.303], [1.15, 0.2307], [1.2, 0.1646], [1.25, 0.1334], [1.3, 0.101], [1.35, 0.0736], [1.4, 0.0599], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0249], [1.65, 0.0224], [1.7, 0.0212], [1.75, 0.0175], [1.8, 0.0137], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
+    "municipal": [[0.8, 0.7669], [0.85, 0.6907], [0.9, 0.5975], [0.95, 0.5085], [1.0, 0.4153], [1.05, 0.3347], [1.1, 0.2839], [1.15, 0.2203], [1.2, 0.1822], [1.25, 0.1483], [1.3, 0.1102], [1.35, 0.0847], [1.4, 0.072], [1.45, 0.0678], [1.5, 0.0636], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0466], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
+    "txdot": [[0.8, 0.8117], [0.85, 0.7369], [0.9, 0.6596], [0.95, 0.5599], [1.0, 0.485], [1.05, 0.399], [1.1, 0.298], [1.15, 0.2294], [1.2, 0.1683], [1.25, 0.1322], [1.3, 0.106], [1.35, 0.0761], [1.4, 0.0586], [1.45, 0.0474], [1.5, 0.0399], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0187], [1.75, 0.0162], [1.8, 0.0125], [1.85, 0.0125], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -560,6 +563,13 @@ def size_class(x):
     return bisect.bisect_right(SIZE_EDGES, x or 0.0)
 
 
+def _dkw(bidders):
+    """estimate()'s discount_f keyword for a request's bidders: the expected
+    discount when the count is rule N1's (rule EF), else nothing."""
+    f = bidders.get("discount_f")
+    return {"discount_f": f} if f is not None else {}
+
+
 class PanelIndex:
     """What the UI reads from master_panel.csv itself, in one pass at load,
     PUBLIC (source_set == "external") rows only:
@@ -754,6 +764,9 @@ class BidderHistory:
         write the municipal totals too).
     The schedule being priced takes the class of its own T + owner-set money
     (market_total + fixed_total of the estimate, which n does not enter).
+    suggest() also returns the cell's bidder counts ("counts"; [4] for the
+    default): with no count given, the competition discount is the expected
+    one over them (rule EF, estimate_low_bid.expected_discount).
     """
 
     def __init__(self, tab, panel):
@@ -818,11 +831,13 @@ class BidderHistory:
                 return {"n": int(math.floor(m + 0.5)), "rule": "N1",
                         "cell": key, "cell_label": label,
                         "history_lettings": len(v), "median": m,
+                        "counts": list(v),
                         "before": D, "size_total": total,
                         "size_class": SIZE_LABELS[s],
                         "work_type": w,
                         "note": self.basis_note(market)}
         return {"n": N1_DEFAULT, "rule": "N1", "cell": "default",
+                "counts": [N1_DEFAULT],
                 "cell_label": "fewer than %d similar earlier jobs" % N1_MIN,
                 "history_lettings": 0, "median": None, "before": D,
                 "size_total": total, "size_class": SIZE_LABELS[s],
@@ -1722,7 +1737,7 @@ class ProductionEngine:
         if not conv:
             return {}
         rv = E.estimate(self.tab, items_v, bidders["n"], q["market"], to_year,
-                        target)
+                        target, **_dkw(bidders))
         el = r.get("expected_low")
         tot = r.get("market_total") or 0.0
         fx = r.get("fixed_total") or 0.0
@@ -1992,9 +2007,22 @@ class ProductionEngine:
                                        q["bid_date"])
             bidders = {"source": "rule N1", "n": sug["n"],
                        "suggestion": sug}
+            # rule EF (agent nbid): with no count given, the competition
+            # discount is the expected one over the bidder counts of N1's
+            # cell (lettings dated before the bid date), read from the
+            # tables this request runs on (a past bid date: as they stood
+            # that day), at this schedule's own model total and at the date
+            # estimate() reads; the default cell keeps f(4)
+            ef = getattr(E, "expected_discount", None)
+            if ef is not None and sug["cell"] != "default":
+                bidders["discount_f"] = ef(
+                    self.tab, sug["counts"], q["market"],
+                    r0.get("market_total") or 0.0,
+                    q["bid_date"] or getattr(self.tab, "D", None)
+                    or _dt.date.today().isoformat())
         if pct_items:
             ra = E.estimate(self.tab, base_items, bidders["n"], q["market"],
-                            to_year, target)
+                            to_year, target, **_dkw(bidders))
             el = ra.get("expected_low")
             below = sum(it["amount"] for it in base_items
                         if it.get("owner_fixed") and it.get("amount")
@@ -2016,7 +2044,7 @@ class ProductionEngine:
                         if b and b > 0:
                             it["amount_from_pct"]["base_" + k] = b
         r = E.estimate(self.tab, items, bidders["n"], q["market"], to_year,
-                       target)
+                       target, **_dkw(bidders))
         if pct_items and getattr(E, "FACE_VALUE_FIXED", False):
             for k, f, ct in (("p70", "expected_low_p70", "complete_total_p70"),
                              ("p80", "expected_low_p80", "complete_total_p80")):
@@ -2133,6 +2161,7 @@ class ProductionEngine:
         competition = {
             "n_bidders": bidders["n"], "source": bidders["source"],
             "suggestion": bidders["suggestion"],
+            "expected_discount": bidders.get("discount_f"),
             "f": d.get("f"), "table": d.get("table"), "bin": d.get("bin"),
             "lettings": d.get("lettings"), "p25": d.get("p25"),
             "p75": d.get("p75"), "extrapolated": d.get("extrapolated"),
@@ -2416,7 +2445,7 @@ class ProductionEngine:
                 basis += " · other quantities, adjusted for quantity"
             if t.get("blend"):
                 basis += " · few projects, so blended with the usual price"
-        elif pk == "semantic_same":
+        elif pk in ("semantic_same", "semantic_close"):   # + agent semorder
             # SEMANTIC_SAME: earlier items a local text model reads as the
             # same item (descriptions with the same meaning)
             basis = "Priced from items with the same meaning in earlier projects%s" % ev
@@ -2851,9 +2880,14 @@ class ProductionEngine:
                     if k[2] == qb0:
                         cand.add(k)
             hits = []
+            # agent linetail (LINETAIL tok_word): a numbers-only cell is no candidate, as in estimate()
+            lt_tw = (E._lt_words(tk) if getattr(E, "_lt_cfg", None) is not None
+                     and E._lt_cfg(market, "tok_word") else None)
             for k in cand:
                 j = E.item_tokens.similar(tk, k[0])
                 if j <= 0:
+                    continue
+                if lt_tw is not None and not (lt_tw & E._lt_words(k[0])):
                     continue
                 row = tab.ref_tok[k]
                 pv = _f(row.get("price_median"))
@@ -3146,7 +3180,7 @@ class ProductionEngine:
                   "token_near_other_band"):           # rounds 22-24
             return self._references_close(base, t, it, market, to_year, D,
                                           target, s50, tail, money)
-        if pk == "semantic_same":                     # SEMANTIC_SAME
+        if pk in ("semantic_same", "semantic_close"):  # SEMANTIC_SAME (+ agent semorder)
             return self._references_sem(base, t, it, market, to_year, D,
                                         target, s50, tail, money)
         cell = self.trace_cell(t, it, market)
@@ -3360,6 +3394,9 @@ class ProductionEngine:
             for e in self.refs.entries(self.refs.members("tok", key)):
                 if e["key"] not in used:
                     continue
+                if smn.get("rule") == "dropped" and s_t and E._sm_class(
+                        s_t, (tsz.get(key) or {}).get(e["key"]), sm_tol):
+                    continue        # SIZE_MATCH dropped this other-size letting here
                 y = e["year"]
                 if y not in esc_cache:
                     ee = (E.escalation(self.tab, y, to_year, market)
@@ -3393,12 +3430,22 @@ class ProductionEngine:
                 for e in self.refs.entries(self.refs.members("tok", key)):
                     if e["key"] not in alls or not (e["median_unit"] or 0) > 0:
                         continue
+                    if smn.get("rule") == "dropped" and s_t and E._sm_class(
+                            s_t, (tsz.get(key) or {}).get(e["key"]), sm_tol):
+                        continue    # SIZE_MATCH dropped this other-size letting here
                     y = e["year"]
                     if y not in esc_cache:
                         ee = (E.escalation(self.tab, y, to_year, market)
                               if (y and to_year) else None)
                         esc_cache[y] = (ee or {}).get("factor") or 1.0
-                    va.append(e["median_unit"] * esc_cache[y])
+                    f_a = esc_cache[y]
+                    if smn.get("rule") == "scaled" and s_t:
+                        # SIZE_MATCH (a city line, CITY_RECENT): an other-size
+                        # letting carried to this size, as in the window's price
+                        s_o = (tsz.get(key) or {}).get(e["key"])
+                        if E._sm_class(s_t, s_o, sm_tol):
+                            f_a *= (s_t / s_o) ** smn["k"]
+                    va.append(e["median_unit"] * f_a)
             p_all = statistics.median(va) if va else None
             ok_rc = ok_w and bool(p_all) and \
                 abs(p_all - cr["all_price"]) <= 1e-9 * abs(p_all)
@@ -3434,13 +3481,13 @@ class ProductionEngine:
                 ("; from other quantity bands, each scaled by (this quantity / "
                  "its quantity) ^ %.2f, within x0.5 to x2" % beta) if qadj else "",
                 money(tp or 0), unit, tail))
+        rc_on = cr.get("w") is not None and bool(p_all)
+        # with both blends (a thin city line under CITY_RECENT) the recent
+        # blend comes first: its price p_cr is BLEND_THIN's input
+        p_cr = (bl["close_price"] if (bl and rc_on) else tp) or 0
+        bl_txt = None
         if bl:
-            derivation = derivation.replace(
-                "%s/%s = the median" % (money(tp or 0), unit),
-                "%s/%s = %.0f%% of %s/%s, the median" % (
-                    money(tp or 0), unit, 100 * bl["w_close"],
-                    money(close_price or 0), unit), 1).replace(
-                " = %s/%s at market level" % (money(tp or 0), unit),
+            bl_txt = (
                 ", blended (in log terms) with %.0f%% of the usual price, %s/%s "
                 "(%s), because few projects bid the same item = %s/%s at market "
                 "level" % (100 * (1 - bl["w_close"]), money(bl["classic_price"]),
@@ -3452,30 +3499,48 @@ class ProductionEngine:
                                   "f1_nearest_size": "from the nearest size of this "
                                   "item"}.get(bl.get("classic_key") or "",
                                               "from the usual tables"),
-                           money(tp or 0), unit), 1)
-        if cr.get("w") is not None and p_all:
+                           money(tp or 0), unit))
+        if bl and not rc_on:
+            derivation = derivation.replace(
+                "%s/%s = the median" % (money(tp or 0), unit),
+                "%s/%s = %.0f%% of %s/%s, the median" % (
+                    money(tp or 0), unit, 100 * bl["w_close"],
+                    money(close_price or 0), unit), 1).replace(
+                " = %s/%s at market level" % (money(tp or 0), unit),
+                bl_txt, 1)
+        if rc_on:
             n_all = len(set(cr.get("all_lets") or []))
             derivation = derivation.replace(
                 "%s/%s = the median" % (money(tp or 0), unit),
                 "%s/%s = %.0f%% of %s/%s, the median" % (
-                    money(tp or 0), unit, 100 * cr["w"],
+                    money(p_cr), unit, 100 * cr["w"],
                     money(close_price or 0), unit), 1).replace(
                 " = %s/%s at market level" % (money(tp or 0), unit),
-                ", the newest %d months' projects; combined (in log terms) with "
+                ", the newest %d months' %sprojects; combined (in log terms) with "
                 "%.0f%% of %s/%s, the same item's price over all %d earlier "
                 "project%s = %s/%s at market level" % (
-                    cr.get("months") or 0, 100 * (1 - cr["w"]), money(p_all),
-                    unit, n_all, "" if n_all == 1 else "s", money(tp or 0),
+                    cr.get("months") or 0,
+                    "city " if cr.get("scope") == "muni" else "",
+                    100 * (1 - cr["w"]), money(p_all),
+                    unit, n_all, "" if n_all == 1 else "s", money(p_cr),
                     unit), 1)
+            if bl:
+                # then the thin-history blend on p_cr
+                derivation = derivation.replace(
+                    " = %s/%s at market level" % (money(p_cr), unit),
+                    ". %s/%s = %.0f%% of %s/%s" % (
+                        money(tp or 0), unit, 100 * bl["w_close"],
+                        money(p_cr), unit) + bl_txt, 1)
         warning = None
         if (it.get("family") or "") in ("other", "needs_review", ""):
             warning = ("Generic match: this line falls in a catch-all "
                        "group of unlike items, so these past prices say "
                        "little about it. Treat the price as a placeholder and "
                        "check the item type.")
-        elif n_let < 5:
+        elif (len(set(cr.get("all_lets") or [])) if rc_on else n_let) < 5:
+            n_ev = len(set(cr.get("all_lets") or [])) if rc_on else n_let
             warning = ("Thin evidence: only %d earlier project%s behind this "
-                       "price." % (n_let, "" if n_let == 1 else "s"))
+                       "price." % (n_ev, "" if n_ev == 1 else "s"))
         refs, later, undated, later_refs = self._ref_rows(ents, it, market, to_year, D,
                                               target)
         note = _later_note(later, undated)
@@ -3516,7 +3581,11 @@ class ProductionEngine:
         qadj = beta is not None
         q0 = _f(it.get("quantity"), 0.0) or 0.0
         esc_cache, vals, ents, seen = {}, [], [], set()
+        # agent linetail (LINETAIL sem_balance): each description counts once
+        bal = bool(getattr(E, "_lt_cfg", None) is not None and E._lt_cfg(market, "sem_balance"))
+        dmed = []
         for c, _cs in cells:
+            n_v = len(vals)
             for e in self.refs.entries(self.refs.members("desc", (c, unit))):
                 if e["key"] not in used or not (e["median_unit"] or 0) > 0:
                     continue
@@ -3532,7 +3601,12 @@ class ProductionEngine:
                 if (e["key"], y, c) not in seen:
                     seen.add((e["key"], y, c))
                     ents.append(e)
-        price = statistics.median(vals) if vals else None
+            if len(vals) > n_v:
+                dmed.append(statistics.median(vals[n_v:]))
+        if bal:
+            price = statistics.median(dmed) if dmed else None
+        else:
+            price = statistics.median(vals) if vals else None
         tp = t.get("price")
         bl = t.get("blend")
         sem_price = price
@@ -3565,10 +3639,14 @@ class ProductionEngine:
                 ("; each scaled by (this quantity / its quantity) ^ %.2f, within "
                  "x0.5 to x2" % beta) if qadj else "",
                 money(tp or 0), unit, tail))
+        if bal:
+            derivation = derivation.replace(
+                "%s/%s = the median of " % (money(tp or 0), unit),
+                "%s/%s = the middle of the descriptions' own medians of " % (money(tp or 0), unit), 1)
         if bl:
             derivation = derivation.replace(
-                "%s/%s = the median" % (money(tp or 0), unit),
-                "%s/%s = %.0f%% of %s/%s, the median" % (
+                "%s/%s = the m" % (money(tp or 0), unit),
+                "%s/%s = %.0f%% of %s/%s, the m" % (
                     money(tp or 0), unit, 100 * bl["w_semantic"],
                     money(sem_price or 0), unit), 1).replace(
                 " = %s/%s at market level" % (money(tp or 0), unit),
@@ -3576,6 +3654,8 @@ class ProductionEngine:
                 "(%s), because few projects bid these items = %s/%s at market "
                 "level" % (100 * (1 - bl["w_semantic"]), money(bl["classic_price"]),
                            unit, {"token_jaccard": "from similarly worded items",
+                                  "token_near": "from closely similar items",
+                                  "token_near_other_band": "from closely similar items",
                                   "family+unit+size+band": "from this item type at "
                                   "this size and quantity",
                                   "family+unit+size": "the typical price of this "

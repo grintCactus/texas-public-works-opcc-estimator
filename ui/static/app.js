@@ -4423,6 +4423,9 @@ function renderCompetition(r) {
   const host = $('#r-competition');
   host.innerHTML = '';
   const s = c.suggestion;
+  // rule EF: no count entered -- the discount is averaged over the bidder
+  // counts of the earlier jobs behind the suggestion
+  const ex = !!(c.available && s && isNum(c.expected_discount));
   host.appendChild(el('dl', { class: 'kv' }, [
     el('dt', { text: 'Bidders' }), el('dd', { text: c.n_bidders + (c.source === 'rule N1'
       ? '  (suggested)' : '  (entered by you)') }),
@@ -4432,18 +4435,24 @@ function renderCompetition(r) {
     el('dt', { text: 'Competition discount' }), el('dd', { text: c.available ? 'The low bid is typically '
       + Number(c.f).toFixed(2) + ' \u00d7 the median bid' : 'none \u2014 no estimate' }),
     c.available ? el('dt', { text: 'Based on' }) : null,
-    c.available ? el('dd', { text: c.lettings + ' past ' + (c.d1 ? 'TxDOT jobs (size-aware)'
+    c.available ? el('dd', { text: ex ? 'the bidder counts of the ' + s.history_lettings
+      + ' earlier jobs behind the suggestion (the discount is averaged over them)'
+      : c.lettings + ' past ' + (c.d1 ? 'TxDOT jobs (size-aware)'
       : 'jobs with ' + c.bin + ' bidders') + (c.extrapolated ? ' (the nearest count)' : '') }) : null,
-    c.available && c.p25 ? el('dt', { text: 'Middle half of those jobs' }) : null,
-    c.available && c.p25 ? el('dd', { text: Number(c.p25).toFixed(2) + ' \u2013 '
+    c.available && c.p25 && !ex ? el('dt', { text: 'Middle half of those jobs' }) : null,
+    c.available && c.p25 && !ex ? el('dd', { text: Number(c.p25).toFixed(2) + ' \u2013 '
       + Number(c.p75).toFixed(2) + ' \u00d7 the median bid' }) : null,
   ]));
   if (c.note || c.table) host.appendChild(el('details', { class: 'fold howcalc' }, [
     el('summary', { text: 'How this was calculated' }),
-    el('div', { class: 'howbody', text: 'Discount f(' + c.n_bidders + ') = \u00d7'
+    el('div', { class: 'howbody', text: (ex ? 'Discount = \u00d7' + Number(c.f).toFixed(4)
+      + ' on the median bid: no bidder count was entered, so it is the average (geometric mean) of the '
+      + 'discount at each bidder count of the ' + s.history_lettings + ' earlier ' + s.cell_label
+      + (r.inputs.market === 'txdot' ? ' (the size-aware D1 discount where TxDOT T1 has one)' : '')
+      : 'Discount f(' + c.n_bidders + ') = \u00d7'
       + (c.available ? Number(c.f).toFixed(4) : '\u2014') + ' on the median bid'
       + (c.available ? ' \u00b7 ' + (c.d1 ? 'size-aware D1 discount (TxDOT T1)' : c.table + ' table, '
-        + c.bin + '-bidder bin') : '') + (s ? ' \u00b7 bidders: rule N1, ' + (s.note || '') : '')
+        + c.bin + '-bidder bin') : '')) + (s ? ' \u00b7 bidders: rule N1, ' + (s.note || '') : '')
       + (c.note ? ' ' + c.note : '') }),
   ]));
 }

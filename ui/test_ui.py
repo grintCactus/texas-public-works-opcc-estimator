@@ -96,16 +96,18 @@ def estimate(items, n=4, market="municipal", bid_date="2026-03-02", **kw):
 
 
 def direct(items, n=4, market="municipal", bid_date="2026-03-02", owner="",
-           work_type="erosion"):
-    """The same input straight into estimate_low_bid.estimate()."""
+           work_type="erosion", discount_f=None):
+    """The same input straight into estimate_low_bid.estimate() (discount_f:
+    the expected discount the page used for a suggested count, rule EF)."""
     q = ENG._request({"market": market, "n_bidders": n, "items": items,
                       "bid_date": bid_date})
     its, _ = ENG.build_items(q["raw"], market)
+    kw = {"discount_f": discount_f} if discount_f is not None else {}
     # a past bid date: the tables as they stood that day, as the app prices
     return E.estimate(E.tables_for(ENG.tab, bid_date), its, n, market,
                       bid_date[:4] if bid_date else None,
                       {"date": bid_date, "owner": owner or None,
-                       "work_type": work_type})
+                       "work_type": work_type}, **kw)
 
 
 def api(method, path, body=None, ctype="application/json"):
@@ -974,6 +976,85 @@ class ExpectedBidders(unittest.TestCase):
         self.assertEqual(st, 200)
         r = estimate(CREEK, n="auto", bid_date="2025-10-09")
         self.assertEqual(s["n"], r["competition"]["n_bidders"])
+        self.assertEqual(s["counts"], r["competition"]["suggestion"]["counts"])
+
+    def test_auto_prices_with_the_expected_discount(self):
+        # rule EF (agent nbid): no count given -- the discount is the average
+        # (geometric mean) of the discount at each bidder count of N1's cell,
+        # on the tables the request runs on: the published ones for a later
+        # bid date, the tables as they stood that day for a past one
+        late = ENG._latest_letting()
+        for market, wt in (("municipal", "erosion"), ("txdot", "")):
+            for bd in ("2027-01-04", "2025-03-10"):
+                with self.subTest(market=market, bid_date=bd):
+                    r = estimate(CREEK, n="auto", market=market, bid_date=bd,
+                                 work_type=wt)
+                    c = r["competition"]
+                    s = c["suggestion"]
+                    self.assertEqual(c["source"], "rule N1")
+                    self.assertEqual(r["as_of"], bd if bd <= late else None)
+                    if s["cell"] == "default":
+                        self.assertEqual(s["counts"], [ep.N1_DEFAULT])
+                        self.assertIsNone(c["expected_discount"])
+                        continue
+                    self.assertEqual(len(s["counts"]), s["history_lettings"])
+                    ed = c["expected_discount"]
+                    self.assertEqual(c["f"], ed)
+                    tab = E.tables_for(ENG.tab, bd)
+                    self.assertEqual(tab is ENG.tab, bd > late)
+                    self.assertEqual(ed, E.expected_discount(
+                        tab, s["counts"], market,
+                        r["totals"]["market_total"], bd))
+                    d = direct(CREEK, n=c["n_bidders"], market=market,
+                               bid_date=bd, work_type=wt, discount_f=ed)
+                    self.assertEqual(d["expected_low"], r["headline"]["p50"])
+                    self.assertEqual(d["expected_low_p80"], r["headline"]["p80"])
+                    self.assertEqual(d["expected_low_p70"], r["headline"]["p70"])
+
+    def test_a_typed_count_is_priced_as_before(self):
+        for market, wt, bd in (("municipal", "erosion", "2025-03-10"),
+                               ("txdot", "", "2027-01-04")):
+            with self.subTest(market=market, bid_date=bd):
+                r = estimate(CREEK, n=5, market=market, bid_date=bd,
+                             work_type=wt)
+                c = r["competition"]
+                self.assertIsNone(c["expected_discount"])
+                self.assertTrue(c["suggestion"]["counts"])
+                d = direct(CREEK, n=5, market=market, bid_date=bd,
+                           work_type=wt)
+                self.assertEqual(c["f"], d["discount"]["f"])
+                self.assertFalse(d["discount"].get("expected"))
+                self.assertEqual(d["expected_low"], r["headline"]["p50"])
+
+    def test_the_counts_are_earlier_lettings_of_the_cell(self):
+        # the counts behind the expected discount are the bidder counts of
+        # the earlier lettings (dated strictly before the bid date) of the
+        # cell N1 used, the same ones its median reads
+        H, sc = ENG.history.H, ep.size_class(1e6)
+        for bd in ("2025-03-10", "2027-01-04"):
+            s = ENG.history.suggest("municipal", "erosion", 1e6, bd)
+            pm = [h for h in H if h[0] < bd and h[2] == "municipal"]
+            want = {"market, work type, size": [h[3] for h in pm if h[4] == "erosion"
+                                                and h[5] == sc],
+                    "market, size": [h[3] for h in pm if h[5] == sc],
+                    "market": [h[3] for h in pm],
+                    "all markets": [h[3] for h in H if h[0] < bd],
+                    "default": [ep.N1_DEFAULT]}[s["cell"]]
+            self.assertEqual(sorted(s["counts"]), sorted(want))
+            if s["cell"] != "default":
+                self.assertEqual(s["median"], statistics.median(s["counts"]))
+
+    def test_the_page_and_the_export_say_it_is_averaged(self):
+        js = _js_function(_js(), "renderCompetition")
+        self.assertIn("isNum(c.expected_discount)", js)
+        self.assertIn("(the discount is averaged over them)", js)
+        r = estimate(CREEK, n="auto", bid_date="2027-01-04")
+        if r["competition"]["expected_discount"] is not None:
+            self.assertIn("no bidder count entered: the average (geometric mean)",
+                          exporter.to_csv(r).decode("utf-8-sig"))
+        r = estimate(CREEK, n=5, bid_date="2027-01-04")
+        self.assertNotIn("no bidder count entered",
+                         exporter.to_csv(r).decode("utf-8-sig"))
 
 
 # ===========================================================================
@@ -3505,9 +3586,13 @@ class UnitHintAndCap(unittest.TestCase):
         got = {x["row_id"]: (x.get("unit_hint") or {}).get("target") for x in c["lines"]}
         self.assertEqual(got, {"r101": None, "r102": "CY", "r103": "CY", "r104": None,
                                "r105": None, "r106": None})
-        # UI == production: the same items straight into estimate()
+        # UI == production: the same items straight into estimate(), with the
+        # expected discount an "auto" request is priced with (rule EF)
+        ed = before["competition"]["expected_discount"]
+        self.assertIsNotNone(ed)
+        self.assertEqual(before["competition"]["f"], ed)
         r = direct(UNIT_DEMO, n=before["inputs"]["n_bidders"], bid_date="2026-11-20",
-                   work_type="")
+                   work_type="", discount_f=ed)
         self.assertAlmostEqual(r["expected_low"], before["headline"]["p50"], places=6)
 
     def test_the_page_offers_both_picks(self):

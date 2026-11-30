@@ -578,6 +578,20 @@ City T1 0.2647 → 0.2579, P70 median deviation 29.7% → 27.0%, E1 0.4816 → 0
 - **Post hoc.** The blend form was added after the first round. It carries the TxDOT prospective check (100 new lettings or 2027-03-31).
 - **References panel.** It reproduces both prices from the listed lettings.
 
+### 2.16 Batch 4 (2026-11-30, this working copy only)
+
+Eight changes, all on. Each passed rule v4 alone, in both bidder modes (actual and N1), and again in the stack; numbers and caveats in `docs/HISTORY.md`, "Batches 3 and 4". City only unless said.
+
+- **`LINETAIL`** (agent linetail; the city semantic tier). A line that states a size is priced only from earlier descriptions that state that size (`sem_size_strict`); pipe materials must agree (`sem_material`); the price is the median of the K descriptions' own medians, so a description with many lettings counts once (`sem_balance`).
+- **`SEM_ORDER`** (agent semorder). Before the loose word tiers (token near, token), a line whose closest earlier description of the same unit reaches cosine 0.80 (a gate with K = 1, through `LINETAIL`'s guards) takes the semantic tier's price (cosine 0.75, K = 3). It never goes ahead of CLOSE_FIRST. Its price key has its own tier, `semc`, in `TIER_FACTORS`.
+- **`TIER_FACTORS` by the age of the evidence** (agent tier2b, S_AGEK2). The word tiers (close, near, token) and the semantic tier `sem` carry a sub-key: "old" when the bid year minus the price's vintage year is 2 or more, else "new". A sub-key's factor is shrunk toward its tier's (k = k2 = 2). A new schedule counts the age to its own bid year (else today's). The published factors and the as-of notes carry the sub-keys.
+- **`CITY_RECENT`** (agent cityrb, CRM). `CLOSE_RECENT`'s blend on municipal CLOSE_FIRST lines: the same item's newest window (12, else 24, else 36 months; same quantity band; not the open top band), counting municipal lettings only, blended half and half in log terms with its all-history price.
+- **`CLOSE_RECENT`'s window on the published tables (a fix).** The window ends at the tables' own date (back-test, as-of) or at the schedule's bid date. Before, a new TxDOT schedule bid after the history got an empty window (it ended at the 9999-12-31 sentinel) and was priced from all history. Back-test records are unchanged.
+- **`SEMANTIC_TXDOT`** (agent semtx, TX75W; TxDOT lines). The semantic same-item tier for TxDOT lines: cosine 0.75 or more, K = 3, after 100 TxDOT lettings of history, and a neighbour must share a content word with the line (a shared number or size alone is not enough). The vectors cover every TxDOT description; a new description is embedded on the spot.
+- **`P70_RULE`** (agent p70, W730). The city's P70 divisor p30 (the 30th percentile of the centred ratios) reads the city lettings of the last 730 days, at least 100, instead of every letting since 2020; still aimed at 30% under. TxDOT keeps all history. `estimator_calibration.csv` gains `p70_rule` and `p70_n`.
+- **The expected competition discount (EF; agent nbid; both markets).** When the user types no bidder count, the discount is E[f(N)] = exp(mean of ln f_D(n)) over the bidder counts n of the earlier lettings in N1's own history cell (dated before the bid date), with f_D TxDOT's D1 value where its cell holds 10 records, else f(n). The page shows N1's count. A typed count prices with f of that count as before.
+- **The stack, forward (city 236 lettings, TxDOT 802; actual bidders / N1).** City T1 0.2548 → 0.2317 / 0.2600 → 0.2358; P50 median error 17.5% → 16.3% / 17.7% → 16.6%; P70 median deviation 29.1% → 23.0% / 28.9% → 23.7%; P80 under 35 → 31 / 30 → 28 of 236; E1 0.4686 → 0.4454, line dollar error −8.0%. TxDOT T1 0.2165 → 0.2138 / 0.2247 → 0.2186; E1 0.3919 → 0.3902.
+
 ## 3. Why this model and not another
 
 Only reasons found in the project's records are given. Where something was never tested, this is said.

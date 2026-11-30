@@ -605,8 +605,19 @@ RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
 # ROUND 31 (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND31.md): TIER_FACTORS,
 # a forward-fitted factor on each pricing tier's line prices (TierFactors).
 TIER_FACTORS_SETTINGS = {"level": "letting", "tiers": "all",
-                         "markets": ("municipal",), "k": 5.0}
+                         "markets": ("municipal",), "k": 2.0,
+                         "split": ("age", "semage"), "nest": True}
+# agent tier2b (handoff/scratchpad/p50fix/agent_tier2b/REPORT.txt): S_AGEK2 since 2026-11-30 (local): the
+# factors of the word tiers (close / near / tok) and of the semantic tier split by the age of their
+# evidence (bid year - vintage year >= 2: "old", else "new"; "na" unknown), each sub-key nested under its tier.
+# Before: {"level": "letting", "tiers": "all", "markets": ("municipal",), "k": 5.0}
 TIER_FACTORS = dict(TIER_FACTORS_SETTINGS)   # ON since round 31 (TT_A, local)
+# AGENT TIER2 / TIER2B (handoff/scratchpad/p50fix/agent_tier2/PREREGISTRATION.md, agent_tier2b/PREREGISTRATION.md):
+# finer tier keys, TIER_FACTORS["split"] (absent = round 31's tiers), ["nest"], ["k2"]; RECORD_LINES_X: report only,
+# the per-item tier attributes of each forward record ("lines_x"; needs RECORD_LINES and TIER_FACTORS)
+RECORD_LINES_X = False
+TF2_SPLITS = ("depth", "age", "cls", "f1dir", "bucket", "qrel", "jac", "semage")
+TF2_UNCLASSIFIED = ("other", "needs_review")
 
 # AGENT SIZE (handoff/scratchpad/p50fix/agent_size/PREREGISTRATION.md): SIZE_MATCH, the stated size of a line and
 # of the earlier lettings that price it must agree in the word tiers (or be carried across by F1's slope).
@@ -622,6 +633,17 @@ SIZE_MATCH = None
 CLOSE_RECENT_SETTINGS = {"wins": (12, 24, 36), "min_n": 1, "markets": ("txdot",), "skip_bands": ("25000+",),
                          "w": 0.5}   # agent txdot's RB1: the window price blended half and half with all history
 CLOSE_RECENT = dict(CLOSE_RECENT_SETTINGS)   # ON since 2026-11-29 (TxDOT only, local)
+# AGENT CITYRB (handoff/scratchpad/p50fix/agent_cityrb/PREREGISTRATION.md, REPORT.txt): CITY_RECENT, RB1's
+# recent-price blend for CITY lines (CLOSE_RECENT stays TxDOT's).  On a municipal CLOSE_FIRST line (same
+# quantity band only, never skip_bands): the first window [D - m months, D), m in wins, holding >= min_n
+# distinct earlier lettings of the item gives p_window; price = exp(w ln p_window + (1 - w) ln p_all), p_all =
+# the item's all-history price.  "n": "all" = BLEND_THIN's thin test keeps the all-history letting count
+# ("window": the window's).  "scope": None = any earlier letting fills the window, "muni" = municipal
+# lettings only (tab.muni_lets).  D = the tables' date (back-test, as-of), else the schedule's bid date
+# (published tables); no date = all history.  Measured (rule v4, city 2024-26, arm CRM): T1 0.2548 -> 0.2523,
+# unit E1 0.4686 -> 0.4666; TxDOT identical.  None = off.
+CITY_RECENT_SETTINGS = {'wins': (12, 24, 36), 'min_n': 1, 'skip_bands': ('25000+',), 'w': 0.5, 'n': 'all', 'scope': 'muni'}
+CITY_RECENT = dict(CITY_RECENT_SETTINGS)   # ON since 2026-11-30 (agent cityrb, city only, local)
 SM_SIZE_FAMILIES = ("water_pipe", "sanitary_pipe", "storm_pipe", "encasement", "pipe_bursting", "box_culvert",
                     "water_service", "sewer_service", "valve_hydrant", "valve_assembly", "manhole",
                     "conc_pavement", "asphalt_pavement", "flex_base", "subgrade_stab")
@@ -637,6 +659,41 @@ SEMANTIC_SAME_SETTINGS = {"emb": "semantic_desc_vectors.npy", "index": "semantic
                           "k": 1.0, "markets": ("municipal",),
                           "min_muni_lettings": 100}   # agent_sem2 SEM75_H100
 SEMANTIC_SAME = dict(SEMANTIC_SAME_SETTINGS)   # ON since 2026-11-29 (owner's decision; agent sem2, local)
+# AGENT SEMORDER (handoff/scratchpad/p50fix/agent_semorder/PREREGISTRATION.md, REPORT.txt): SEM_ORDER, the semantic
+# tier's place for a city line.  None = off.  "close_thr": a line CLOSE_FIRST cannot price, that the loose word tiers
+# (token, FALLBACK_CLOSE) would price, and whose nearest earlier description reaches this cosine, is priced by
+# SEMANTIC_SAME instead (its own selection and price, so agent linetail's guards and balance apply), price key
+# "semantic_close", tier "close_tier" (default "sem"); "close_on": the loose word tiers whose lines may move
+# (default ("tok", "near")); "markets" (default municipal only).  Uses SEMANTIC_SAME's thin blend.
+SEM_ORDER_SETTINGS = {'close_thr': 0.8, 'close_tier': 'semc'}
+SEM_ORDER = dict(SEM_ORDER_SETTINGS)   # ON since 2026-11-30 (agent semorder A80c, on top of agent linetail A2, local)
+# AGENT SEMTX (handoff/scratchpad/p50fix/agent_semtx/PREREGISTRATION.md): SEMANTIC_TXDOT, the semantic tier for
+# TxDOT lines too.  None = off (TxDOT lines never reach the tier); else a dict of overrides of SEMANTIC_SAME's
+# settings for TxDOT lines: "thr", "K", "n_thin", "k", "guard", "qadj"; "start": (market, N), the tier prices
+# nothing while its description cells hold fewer than N lettings of that market available before D (it replaces
+# min_lettings / min_muni_lettings for TxDOT lines; None = no start rule); "same_market": only the neighbour
+# descriptions' TxDOT lettings price the line.  Needs SEMANTIC_SAME on: B80 and the thin-price blends turn both off.
+SEMANTIC_TXDOT_SETTINGS = {"thr": 0.75, "K": 3, "start": ('txdot', 100), "same_market": False, "words": True}
+SEMANTIC_TXDOT = dict(SEMANTIC_TXDOT_SETTINGS)   # ON since 2026-11-30 (agent semtx's TX75W, TxDOT lines, local)
+# AGENT LINETAIL (handoff/scratchpad/p50fix/agent_linetail/PREREGISTRATION.md): identity guards for the loose matches
+# behind the costliest city lines.  None = production.  Options (each True to turn on; "markets" default municipal):
+# sem_word, sem_material, sem_numbers, sem_size_pref, sem_size_strict, sem_balance (SEMANTIC_SAME) and tok_word (the
+# token tier): see
+# _lt_sem_ok, _semantic_same and item_market_price.  A line whose semantic descriptions are all refused falls through
+# to the band / family / size cells; when those have no price either, the unguarded semantic price is kept (no line
+# goes unpriced because of LINETAIL).
+LINETAIL_SETTINGS = {"markets": ("municipal",), "sem_size_strict": True, "sem_material": True, "sem_balance": True}   # agent linetail A2_SEMID_BAL
+LINETAIL = dict(LINETAIL_SETTINGS)   # ON since the install (agent linetail, local)
+_LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
+           ("dip", r"\b(?:dip|d\.i\.p|ductile\s*iron|di\s+(?:pipe|water|class|cl|awwa|c151|line|main)|c151)\b"),
+           ("pvc", r"\b(?:pvc|c900|c905|sdr\s*\d+|dr\s*\d+)\b"),
+           ("hdpe", r"\b(?:hdpe|polyethylene|pe\s*4710)\b"),
+           ("steel", r"\b(?:steel\s+(?:pipe|casing|encasement)|casing\s+pipe)\b"),
+           ("frp", r"\b(?:frp|fiberglass)\b"),
+           ("cmp", r"\b(?:cmp|corrugated\s+metal)\b"),
+           ("vcp", r"\b(?:vcp|vitrified)\b"),
+           ("cip", r"\b(?:cast\s+iron)\b"))
+_LT_MATRX = tuple((m_, re.compile(rx_)) for m_, rx_ in _LT_MAT)
 TIER_FILE = "estimator_tier_factors.csv"     # written by calibrate_forward
 # the pass's dated tier notes (calibrate_forward): a NEW schedule with a PAST bid date reads the factors as they stood
 # that day (AsOfSource; the owner, 2026-11-29: no price from the job's own bids or later ones)
@@ -665,6 +722,17 @@ INDEX_ELIGIBLE_FILE = "index_eligible.csv"                 # written by calibrat
 # part of P50; owner-set money and the amounts a user enters (lump sums, a
 # mobilization share) are added at face value to every figure.
 FACE_VALUE_FIXED = True
+# P70_RULE (agent p70, batch 4, local): how P70's divisor p30 is fitted.  None = production: element int(0.30 (n - 1))
+# of the market's own centred ratios of EVERY earlier letting.  A dict fits it on the recent lettings instead, for the
+# markets it names (the others keep production's p30); P50, P80, the centring and every price are untouched:
+#   "mode": "window": the earlier lettings dated within `days` before the letting (at least `min_n`: else the latest
+#           min_n), element int(alpha (n_w - 1)) of their centred ratios (P50's centring);
+#           "ls": location-scale, p30 = exp(m(D) + q), m(t) = the median ln centred ratio of the window before t,
+#           q = element int(alpha (n_e - 1)) of e_i = ln cen_i - m(t_i) over the earlier lettings that have at least
+#           min_n earlier lettings themselves (fewer than min_n such e: production's p30).
+#   "alpha": the aim (0.30 = the nominal 30% under share).
+P70_RULE_SETTINGS = {"markets": ("municipal",), "mode": "window", "days": 730, "min_n": 100, "alpha": 0.30}
+P70_RULE = dict(P70_RULE_SETTINGS)   # ON (agent p70's W730, city only; local)
 _ELIG_MEMO = {}
 
 
@@ -849,7 +917,8 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
                  round16_c_b80=False,
                  round18_x1=False, round18_x1_b80=False,
                  close_first=True, fallback_close=True, blend_thin=True,
-                 tier_factors=True, semantic_same=True, close_recent=True):
+                 tier_factors=True, semantic_same=True, close_recent=True,
+                 city_recent=True):
     """Run a block under another combination of the switches; the defaults
     are production's.
     coverage_scope=False: the full-total scope before 2026-11-20 (every line
@@ -898,6 +967,9 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
     old_rc = g["CLOSE_RECENT"]
     g["CLOSE_RECENT"] = (dict(CLOSE_RECENT_SETTINGS) if close_recent
                          else None)
+    old_crc = g["CITY_RECENT"]                   # agent cityrb
+    g["CITY_RECENT"] = (dict(CITY_RECENT_SETTINGS) if city_recent
+                        else None)
     g["BLEND_THIN"] = dict(BLEND_THIN_SETTINGS) if blend_thin else None
     g["CLOSE_FIRST"] = dict(CLOSE_FIRST_SETTINGS) if close_first else None
     g["FALLBACK_CLOSE"] = (dict(FALLBACK_CLOSE_SETTINGS) if fallback_close
@@ -949,6 +1021,7 @@ def pricing_rule(size_fallback=True, removal_identity=True, comparables=True,
         g["TIER_FACTORS"] = old31
         g["SEMANTIC_SAME"] = old_sem
         g["CLOSE_RECENT"] = old_rc
+        g["CITY_RECENT"] = old_crc
 
 
 class SizeCells:
@@ -1582,9 +1655,15 @@ def production_b():
     g["SIZE_MATCH"] = cmp_mod.SIZE_MATCH = None     # agent size
     old_rc = g["CLOSE_RECENT"]
     g["CLOSE_RECENT"] = None                      # agent txdot
+    old_lt = g["LINETAIL"]
+    g["LINETAIL"] = None                          # agent linetail
+    old_crc = g["CITY_RECENT"]
+    g["CITY_RECENT"] = None                       # agent cityrb
     try:
         yield
     finally:
+        g["CITY_RECENT"] = old_crc
+        g["LINETAIL"] = old_lt
         g["CLOSE_RECENT"] = old_rc
         g["SIZE_MATCH"], cmp_mod.SIZE_MATCH = old_sm
         item_tokens.SIZE_IDENTITY = old32
@@ -1887,6 +1966,8 @@ class Tables:
             comparables.DESC_SIZE = dsz_
             comparables.SIZE_MATCH = SIZE_MATCH
         self.comparables = comparables_pools(pool, avail)
+        # CITY_RECENT (agent cityrb): the municipal lettings, for its scope "muni"
+        self.muni_lets = frozenset(r[1] for r in pool if r[0] == "municipal")
         # T1: the mobilization ratio from the pool; D1 records and model
         # totals from the last calibrate_forward(write=True)
         self.t1 = (T1State(pool, avail).load(os.path.join(CLEAN, T1_FILE))
@@ -1925,6 +2006,8 @@ class Tables:
             self.sem_kind = _FwdKind(_desc_cells(pool_c), "desc", 1, avail)
             self.sem_kind.muni = {r[1] for r in pool_c
                                   if r[0] == "municipal"}   # agent_sem2
+            if SEMANTIC_TXDOT:                                  # agent semtx
+                self.sem_kind.mkt = {r[1]: r[0] for r in pool_c}
             if not getattr(self, "close_D", None):
                 self.close_D = "9999-12-31"
             if _sem_index() is None:
@@ -1993,6 +2076,40 @@ def discount(tab, n_bidders, market):
     return {"f": row["f"], "p25": row["p25"], "p75": row["p75"],
             "bin": k, "table": which, "lettings": row["lettings"],
             "extrapolated": k != n_bidders}
+
+
+def _discount_at(tab, n, market, total, D):
+    """The competition discount estimate() would use at n bidders on `tab`:
+    T1's D1 value on TxDOT when its cell has enough records dated strictly
+    before D, else f(n); None where f(n) has no bin."""
+    d = discount(tab, n, market)
+    if not d:
+        return None
+    t1 = getattr(tab, "t1", None) if (TXDOT_C4D1 and market == "txdot") \
+        else None
+    if t1 is not None and total and total > 0:
+        fv = t1.d1(n, total, D)
+        if fv is not None:
+            return fv
+    return d["f"]
+
+
+def expected_discount(tab, counts, market, total, D):
+    """Rule EF (agent nbid, 2026-11-29): E[f(N)], the geometric mean of the
+    discount at each bidder count in `counts` -- the counts of the earlier
+    lettings (dated before D) in the schedule's bidder-count history cell,
+    rule N1's own cell -- for a schedule of `market` bid on D whose
+    pre-discount model total is `total` (estimate()'s "market_total").
+    `tab` is the tables the schedule is priced on (the published Tables, or
+    AsOfSource.tables(D) for a past bid date), so the discount and TxDOT's
+    D1 records are the ones that request reads.  Pass it to estimate() as
+    discount_f when the user gave no bidder count.  None when no count has a
+    discount."""
+    fs = [_discount_at(tab, c, market, total, D) for c in counts]
+    fs = [x for x in fs if x and x > 0]
+    if not fs:
+        return None
+    return math.exp(sum(math.log(x) for x in fs) / len(fs))
 
 
 def market_index_key(tab, market):
@@ -2306,13 +2423,42 @@ def _close_recent(sel, D, market, qb0):
     mn = cf.get("min_n", 2)
     for m in cf.get("wins", (12, 24, 36)):
         lo = _rc_months_back(D, m)
-        lets = {o[1] for _, _, obs in sel for o in obs if o[0] >= lo}
+        # RB1 fix (batch 4, agent integrator): the window is [lo, D), as CITY_RECENT's (o[0] < D)
+        lets = {o[1] for _, _, obs in sel for o in obs if lo <= o[0] < D}
         if len(lets) >= mn:
             kept = []
             for j, k, obs in sel:
-                ob = [o for o in obs if o[0] >= lo]
+                ob = [o for o in obs if lo <= o[0] < D]
                 if ob:
                     kept.append((j, k, ob))
+            return kept, m, len(lets)
+    return None
+
+
+def _city_recent(tab, sel, D, qb0):
+    """CITY_RECENT (agent cityrb): sel [(j, cell, obs)] of CLOSE_FIRST's same-band cells -> (the cells' obs
+    in the first window [D - m months, D) holding >= min_n lettings, months, lettings), or None (all
+    history).  Scope "muni": only municipal lettings (tab.muni_lets) count and stay in the window."""
+    cf = CITY_RECENT
+    if qb0 in cf.get("skip_bands", ()):
+        return None
+    if not D or len(D) < 10:
+        return None
+    muni = None
+    if cf.get("scope") == "muni":
+        muni = getattr(tab, "muni_lets", None)
+        if not muni:
+            return None
+    mn = cf.get("min_n", 1)
+    for m in cf.get("wins", (12, 24, 36)):
+        lo = _rc_months_back(D, m)
+        kept, lets = [], set()
+        for j, k, obs in sel:
+            ob = [o for o in obs if lo <= o[0] < D and (muni is None or o[1] in muni)]
+            if ob:
+                kept.append((j, k, ob))
+                lets.update(o[1] for o in ob)
+        if len(lets) >= mn:
             return kept, m, len(lets)
     return None
 
@@ -2328,7 +2474,7 @@ def _close_beta(tab, market):
 
 
 def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
-                 tag="token_close", label="same item", sm=None):
+                 tag="token_close", label="same item", sm=None, bid_date=None):
     """Rounds 22-24 (CLOSE_FIRST, FALLBACK_CLOSE): {out, why} pricing a line from
     the same (or a similar) item's earlier lettings, or None (the tiers).
     Forward tables cut at their date D; published tables at close_D (none)."""
@@ -2371,9 +2517,20 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
     rcn = None
     rc_all = sel
     if CLOSE_RECENT and not qadj and tag == "token_close":     # agent txdot: CLOSE_RECENT
-        rcn = _close_recent(sel, D, market, qb0)
+        # RB1 fix (batch 4, agent integrator; agent cityrb's REPORT 7a): the window ends at the tables' date
+        # (back-test, as-of), else at the schedule's bid date (the PUBLISHED tables: their close_D 9999-12-31
+        # left every window empty, so a new TxDOT schedule never got RB1), else at close_D (no bid date)
+        rcn = _close_recent(sel, getattr(tab, "D", None) or (str(bid_date)[:10] if bid_date else D), market, qb0)
         if rcn is not None:
             sel = rcn[0]
+    crc = None
+    if CITY_RECENT and rcn is None and not qadj and tag == "token_close" \
+            and (market or "").strip().lower() == "municipal":   # agent cityrb: CITY_RECENT
+        # the window ends at the tables' date (back-test, as-of), else at the schedule's bid date
+        D_cr = getattr(tab, "D", None) or (str(bid_date)[:10] if bid_date else None)
+        rcn = _city_recent(tab, sel, D_cr, qb0)
+        if rcn is not None:
+            sel, crc = rcn[0], CITY_RECENT
     beta = _close_beta(tab, market) if qadj else 0.0
     vals, ys, lets = [], [], set()
     jm = min(j for j, _, _ in sel)
@@ -2397,7 +2554,8 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
     n = len(lets)
     p_med = statistics.median(vals)
     p_blend = None
-    if rcn is not None and CLOSE_RECENT.get("w") is not None:   # agent txdot: with all history
+    rc_cf = crc if crc is not None else CLOSE_RECENT       # agent cityrb: a city line's own settings
+    if rcn is not None and rc_cf.get("w") is not None:   # agent txdot: with all history
         va = []
         for j_, k_, obs_ in rc_all:
             for o_ in obs_:
@@ -2410,7 +2568,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
                     f_ *= o_[5]
                 va.append(pr_ * f_)
         if va:
-            w_ = float(CLOSE_RECENT["w"])
+            w_ = float(rc_cf["w"])
             p_all = statistics.median(va)
             p_blend = {"window_price": p_med, "all_price": p_all, "w": w_,
                        # the page reproduces the all-history price from these
@@ -2419,12 +2577,16 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
                        "all_lets": sorted({o_[1] for _, _, ob_ in rc_all
                                            for o_ in ob_})}
             p_med = math.exp(w_ * math.log(p_med) + (1.0 - w_) * math.log(p_all))
+    if crc is not None and crc.get("n") == "all":      # agent cityrb: the all-history count
+        n = len({o_[1] for _, _, ob_ in rc_all for o_ in ob_ if o_[2] and o_[2] > 0})
     if sm_note is not None:
         cf_sm = {"size_match": sm_note}
     else:
         cf_sm = {}
     if rcn is not None:                         # agent txdot: CLOSE_RECENT
         cf_sm["close_recent"] = {"months": rcn[1], "lettings": rcn[2]}
+        if crc is not None:                     # agent cityrb: the city's rule
+            cf_sm["close_recent"].update(rule="city", scope=crc.get("scope"))
         if p_blend is not None:
             cf_sm["close_recent"].update(p_blend)
     return {"out": dict({"price_key": (tag + "_other_band" if qadj else tag),
@@ -2499,6 +2661,39 @@ def _sem_ok(a, b, numbers=False):
     return True
 
 
+def _lt_cfg(market, opt):
+    """LINETAIL's settings when option opt is on for this market, else None."""
+    cf = LINETAIL
+    if not cf or not cf.get(opt):
+        return None
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal",)):
+        return None
+    return cf
+
+
+def _lt_words(t):
+    """LINETAIL: the content words of a token set (no numbers, no identity flags)."""
+    return frozenset(x for x in t if not item_tokens._NUM.match(x) and not x.startswith("zz"))
+
+
+def _lt_mats(d):
+    """LINETAIL sem_material: the pipe materials a description states."""
+    s = (d or "").lower()
+    return frozenset(m_ for m_, rx_ in _LT_MATRX if rx_.search(s))
+
+
+def _lt_sem_ok(market, a, b):
+    """LINETAIL: may description b price line description a in the semantic tier (word / material guards)?"""
+    if _lt_cfg(market, "sem_word") and not (
+            _lt_words(item_tokens.tokens(a)) & _lt_words(item_tokens.tokens(b))):
+        return False
+    if _lt_cfg(market, "sem_material"):
+        ma, mb = _lt_mats(a), _lt_mats(b)
+        if ma and mb and not (ma & mb):
+            return False
+    return True
+
+
 def _desc_cells(rows):
     """SEMANTIC_SAME: per (desc_norm, unit), per letting: (median price,
     median quantity, year, owner), grouped by (cell, letting, year) as
@@ -2521,7 +2716,7 @@ def _desc_cells(rows):
     return out
 
 
-def _semantic_same(tab, description, unit, quantity, to_year, market):
+def _semantic_same(tab, description, unit, quantity, to_year, market, thr=None, K=None):
     """SEMANTIC_SAME: {out, why} pricing a line from the K most similar
     earlier descriptions of its unit, or None (the tiers).  Forward tables
     cut at their date D; published tables at close_D (none).  A description
@@ -2533,10 +2728,17 @@ def _semantic_same(tab, description, unit, quantity, to_year, market):
     D = getattr(tab, "D", None) or getattr(tab, "close_D", None)
     if kind is None or not D or not to_year:
         return None
-    nmin, nmun = cfg.get("min_lettings"), cfg.get("min_muni_lettings")
-    if (nmin and _sem_history(kind, D) < nmin) or (
-            nmun and _sem_history(kind, D, True) < nmun):
-        return None                  # agent_sem2: too little history yet
+    tx = _sem_tx(market)                     # agent semtx: a TxDOT line
+    if tx is not None:
+        cfg = tx
+        st = cfg.get("start")
+        if st and _sem_history_mk(kind, D, st[0]) < st[1]:
+            return None              # agent semtx: too little history yet
+    else:
+        nmin, nmun = cfg.get("min_lettings"), cfg.get("min_muni_lettings")
+        if (nmin and _sem_history(kind, D) < nmin) or (
+                nmun and _sem_history(kind, D, True) < nmun):
+            return None                  # agent_sem2: too little history yet
     si = _sem_index()
     if si is None:
         return None
@@ -2561,29 +2763,83 @@ def _semantic_same(tab, description, unit, quantity, to_year, market):
     if not lst:
         return None
     sv = M @ v_
-    thr = cfg.get("thr", 0.80)
+    thr = cfg.get("thr", 0.80) if thr is None else thr      # agent semorder: SEM_ORDER's gate
     idx = np_.nonzero(sv >= thr)[0]
     idx = idx[np_.argsort(-sv[idx], kind="stable")]
     ga = _sem_guard(si, dn)
     nums = cfg.get("guard") == "size_method_numbers"
-    K = cfg.get("K", 3)
+    K = cfg.get("K", 3) if K is None else K
+    wd = (_sem_words(dn) if tx is not None and tx.get("words")
+          else None)                 # agent semtx addendum 1: content words
+    if wd is not None and not wd:
+        return None
     sel = []
+    lt_ = LINETAIL if (LINETAIL and (market or "").strip().lower()
+                       in LINETAIL.get("markets", ("municipal",))) else None
+    lt_g = lt_ is not None and any(lt_.get(o_) for o_ in (
+        "sem_word", "sem_material", "sem_numbers", "sem_size_pref", "sem_size_strict"))
+    plain = []
     for j in idx:
         c = lst[j]
         if not _sem_ok(ga, _sem_guard(si, c), nums):
             continue
+        if wd is not None and not (wd & _sem_words(c)):
+            continue                 # agent semtx addendum 1: no shared word
         obs = kind.obs((c, unit), D)
+        if obs and tx is not None and tx.get("same_market"):
+            mk_ = getattr(kind, "mkt", None) or {}
+            obs = [o for o in obs if mk_.get(o[1]) == "txdot"]   # agent semtx
         if not obs:
             continue
-        sel.append((float(sv[j]), c, obs))
-        if len(sel) >= K:
+        plain.append((float(sv[j]), c, obs))
+        if len(plain) >= K:
             break
-    if not sel:
+    if not lt_g:
+        sel = plain
+    else:                                        # agent linetail: the guarded selection
+        nums_lt = nums or bool(lt_.get("sem_numbers"))
+        ssz = ga[2] if (lt_.get("sem_size_pref") or lt_.get("sem_size_strict")) else frozenset()
+        strict_ = bool(ssz) and bool(lt_.get("sem_size_strict"))
+        pref, rest = [], []
+        for j in idx:
+            if len(pref) >= K or (len(rest) >= K and not ssz):
+                break
+            c = lst[j]
+            gc = _sem_guard(si, c)
+            if not _sem_ok(ga, gc, nums_lt) or not _lt_sem_ok(market, dn, c):
+                continue
+            if wd is not None and not (wd & _sem_words(c)):
+                continue                 # agent semtx addendum 1: no shared word
+            hit = bool(ssz and gc[2] and (gc[2] & ssz))
+            if not hit and (strict_ or len(rest) >= K):
+                continue
+            obs = kind.obs((c, unit), D)
+            if obs and tx is not None and tx.get("same_market"):
+                mk_ = getattr(kind, "mkt", None) or {}
+                obs = [o for o in obs if mk_.get(o[1]) == "txdot"]   # agent semtx
+            if not obs:
+                continue
+            (pref if hit else rest).append((float(sv[j]), c, obs))
+        sel = pref[:K] if pref else rest[:K]
+    if not sel and not plain:
         return None
     qadj = cfg.get("qadj", True)
     beta = _close_beta(tab, market) if qadj else 0.0
-    vals, ys, lets = [], [], set()
+    if not sel:                                  # agent linetail: every description refused by the guards
+        return {"lt_refused": True, "plain": _sem_price(
+            tab, plain, quantity, to_year, market, cfg, qadj, beta, False)}
+    return _sem_price(tab, sel, quantity, to_year, market, cfg, qadj, beta,
+                      bool(lt_ is not None and lt_.get("sem_balance")))
+
+
+def _sem_price(tab, sel, quantity, to_year, market, cfg, qadj, beta, balance):
+    """SEMANTIC_SAME's price from the selected descriptions sel [(cos, desc, obs)]: the median of their earlier
+    lettings' prices (each escalated from its own year, quantity-adjusted); balance (agent linetail): the median of
+    each description's own median.  None without a positive price."""
+    thr = cfg.get("thr", 0.80)
+    vals, ys, lets, dmed = [], [], set(), []
     for sc, c, obs in sel:
+        dv = []
         for dt, pk, pr, q, yr in obs:
             if not pr or pr <= 0:
                 continue
@@ -2592,14 +2848,18 @@ def _semantic_same(tab, description, unit, quantity, to_year, market):
             if qadj and q and q > 0 and quantity and quantity > 0:
                 f *= min(2.0, max(0.5, (quantity / q) ** beta))
             vals.append(pr * f)
+            dv.append(pr * f)
             lets.add(pk)
             if yr:
                 ys.append(yr)
+        if dv:
+            dmed.append(statistics.median(dv))
     if not vals:
         return None
     n = len(lets)
     return {"out": {"price_key": "semantic_same",
-                    "price": statistics.median(vals), "n_projects": n,
+                    "price": (statistics.median(dmed) if balance
+                              else statistics.median(vals)), "n_projects": n,
                     "usable": ("yes" if n >= 5 else "thin" if n >= 3
                                else "no"),
                     "semantic_min_cos": round(sel[-1][0], 4),
@@ -2613,6 +2873,46 @@ def _semantic_same(tab, description, unit, quantity, to_year, market):
                     "from its own year%s" % (
                         thr, len(sel), n,
                         ", quantity-adjusted" if qadj else ""))}
+
+
+def _sem_where(tab, qb0, unit, market):
+    """agent semorder: True where SEMANTIC_SAME itself would run for a line (on, a quantity band, a unit, the
+    description cells attached, a listed market)."""
+    return bool(SEMANTIC_SAME and qb0 and unit and getattr(tab, "sem_kind", None) is not None
+                and (market or "").strip().lower() in SEMANTIC_SAME.get("markets", ("municipal",)))
+
+
+def _sem_order_close(tab, family, unit, quantity, size_bucket, to_year, market, description, size_in, qb0):
+    """agent semorder (SEM_ORDER "close_thr"): {out, why} from a very close semantic match, tried after
+    CLOSE_FIRST and before the loose word tiers, or None.  Only a line the loose word tiers (the token tier,
+    FALLBACK_CLOSE) would price moves: any other line keeps the tiers' usual order.  Both lookups are the tree's own
+    _semantic_same (the gate at close_thr with K = 1, then the tier's own selection), so agent linetail's guarded
+    selection and balanced price apply exactly as in the regular semantic tier; a gate whose close descriptions are
+    all refused by those guards ({"lt_refused": ...}) moves nothing.  Thin evidence (n < n_thin) is blended with
+    the line's price with SEMANTIC_SAME off (_blend_sem), i.e. the loose word price."""
+    cfg = SEM_ORDER
+    if not cfg or not cfg.get("close_thr") or not _sem_where(tab, qb0, unit, market) \
+            or (market or "").strip().lower() not in cfg.get("markets", ("municipal",)):
+        return None
+    g0 = _semantic_same(tab, description, unit, quantity, to_year, market, thr=cfg["close_thr"], K=1)
+    if g0 is None or g0.get("lt_refused"):
+        return None                                  # no earlier description that close (and accepted)
+    g = globals()
+    old = g["SEMANTIC_SAME"]
+    g["SEMANTIC_SAME"] = None
+    try:
+        cls = item_market_price(tab, family, unit, quantity, size_bucket, to_year, market, description, size_in)
+    finally:
+        g["SEMANTIC_SAME"] = old
+    if tier_of(cls.get("price_key")) not in cfg.get("close_on", ("tok", "near")):
+        return None                                  # not a loose word match: the usual order
+    sm = _semantic_same(tab, description, unit, quantity, to_year, market)
+    if sm is None or sm.get("lt_refused"):
+        return None
+    sm["out"]["price_key"] = "semantic_close"
+    _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year, market, description, size_in)
+    sm["why"] = "very close " + sm["why"] + "; tried before the loose word match"
+    return sm
 
 
 def _sem_history(kind, D, muni=False):
@@ -2635,11 +2935,58 @@ def _sem_history(kind, D, muni=False):
     return bisect.bisect_left(h[1] if muni else h[0], D)
 
 
+_SEM_WORDS = {}
+
+
+def _sem_words(d):
+    """agent semtx addendum 1 (SEMANTIC_TXDOT "words"): a description's
+    content words -- its identity tokens (item_tokens.tokens, no removal
+    flag) without bare numbers and without the "zz" flags.  Memoised."""
+    w_ = _SEM_WORDS.get(d)
+    if w_ is None:
+        w_ = _SEM_WORDS[d] = frozenset(
+            t for t in item_tokens.tokens(d, removal=False)
+            if not t.startswith("zz") and not t.replace(".", "", 1).isdigit())
+    return w_
+
+
+def _sem_tx(market):
+    """agent semtx (SEMANTIC_TXDOT): SEMANTIC_SAME's settings updated by
+    SEMANTIC_TXDOT's for a TxDOT line, or None (not a TxDOT line, or a
+    switch off).  Municipal lines never read SEMANTIC_TXDOT."""
+    if not SEMANTIC_TXDOT or not SEMANTIC_SAME \
+            or (market or "").strip().lower() != "txdot":
+        return None
+    cfg = dict(SEMANTIC_SAME)
+    cfg.update(SEMANTIC_TXDOT)
+    return cfg
+
+
+def _sem_history_mk(kind, D, mk):
+    """agent semtx (SEMANTIC_TXDOT "start"): the number of distinct lettings
+    of market mk in the description cells available before D.  A kind
+    without its letting -> market map (kind.mkt) never blocks."""
+    mkt = getattr(kind, "mkt", None)
+    if mkt is None:
+        return float("inf")
+    h = getattr(kind, "_sem_hist_mk", None)
+    if h is None:
+        h = kind._sem_hist_mk = {}
+    lst = h.get(mk)
+    if lst is None:
+        pks = set()
+        for by in kind.c.values():
+            pks.update(by)
+        lst = h[mk] = sorted(kind.av.get(pk, NEVER) for pk in pks
+                             if mkt.get(pk) == mk)
+    return bisect.bisect_left(lst, D)
+
+
 def _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year,
                market, description, size_in):
     """SEMANTIC_SAME: a thin semantic price (n < n_thin) blended with the
     price the tiers give the line with SEMANTIC_SAME off (BLEND_THIN's rule)."""
-    cfg = SEMANTIC_SAME
+    cfg = _sem_tx(market) or SEMANTIC_SAME      # agent semtx
     n = sm["out"].get("n_projects") or 0
     if n >= cfg.get("n_thin", 5):
         return
@@ -2695,10 +3042,11 @@ def _r13_level(tab, out, kind, key, fk, market):
 
 def item_market_price(tab, family, unit, quantity, size_bucket="",
                       to_year=None, market="municipal",
-                      description="", size_in=None):
+                      description="", size_in=None, bid_date=None):
     """The ALL-BIDS market unit price for one pay item, escalated and
     quantity-adjusted.  No discount here -- that belongs on the total.
-    size_in: the line's own parsed size (F1, see SizeCells)."""
+    size_in: the line's own parsed size (F1, see SizeCells).  bid_date: the
+    schedule's bid date (CITY_RECENT's window end on the published tables)."""
     out = {"family": family, "unit": unit, "quantity": quantity,
            "price": None, "why": [], "usable": None, "price_key": None}
     # the band and family tables key a removal-only line apart (family_key)
@@ -2716,7 +3064,7 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
         if t:
             if CLOSE_FIRST:                      # rounds 22-23: the same item
                 cf = _close_first(tab, t, unit, qb0, quantity, to_year,
-                                  market, sm=smx)
+                                  market, sm=smx, bid_date=bid_date)
                 if cf is not None and BLEND_THIN:   # round 29
                     _blend_thin(cf, tab, family, unit, quantity, size_bucket,
                                 to_year, market, description, size_in)
@@ -2724,16 +3072,26 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                     out.update(cf["out"])
                     out["why"].append(cf["why"])
                     return out
+            if SEM_ORDER and SEM_ORDER.get("close_thr"):   # agent semorder: a very close semantic match
+                sm = _sem_order_close(tab, family, unit, quantity, size_bucket, to_year, market,
+                                      description, size_in, qb0)
+                if sm is not None:
+                    out.update(sm["out"])
+                    out["why"].append(sm["why"])
+                    return out
             cand = set()
             for w in t:
                 for k in tab.tok_inv.get(unit, {}).get(w, ()):
                     if k[2] == qb0:
                         cand.add(k)
             hits, hk_ = [], []
+            lt_tw = _lt_words(t) if _lt_cfg(market, "tok_word") else None
             for k in cand:
                 j = item_tokens.similar(t, k[0])
                 if j <= 0:
                     continue
+                if lt_tw is not None and not (lt_tw & _lt_words(k[0])):
+                    continue                     # agent linetail: a numbers-only match
                 row = tab.ref_tok[k]
                 pv = _f(row.get("price_median"))
                 np_ = _f(row.get("n_projects")) or 0
@@ -2824,9 +3182,26 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     # (band / family / size)
     if SEMANTIC_SAME and qb0 and unit \
             and getattr(tab, "sem_kind", None) is not None \
-            and (market or "").strip().lower() in SEMANTIC_SAME.get(
-                "markets", ("municipal",)):
+            and ((market or "").strip().lower() in SEMANTIC_SAME.get(
+                "markets", ("municipal",)) or _sem_tx(market) is not None):
         sm = _semantic_same(tab, description, unit, quantity, to_year, market)
+        if sm is not None and sm.get("lt_refused"):     # agent linetail
+            g_ = globals()
+            old_ = g_["SEMANTIC_SAME"]
+            g_["SEMANTIC_SAME"] = None
+            try:
+                cls_ = item_market_price(tab, family, unit, quantity, size_bucket,
+                                         to_year, market, description, size_in)
+            finally:
+                g_["SEMANTIC_SAME"] = old_
+            if cls_.get("price"):
+                cls_["lt_sem_refused"] = True
+                cls_["why"].append("LINETAIL: every semantic description refused by "
+                                   "the identity guards; priced by the tiers below")
+                return cls_
+            sm = sm["plain"]
+            if sm is not None:
+                sm["out"]["lt_sem_kept"] = True
         if sm is not None:
             _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year,
                        market, description, size_in)
@@ -3025,6 +3400,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
 
     # quantity shape, relative to the band the reference price sits in
     ref_qty = _f(row.get("qty_median"))
+    if TIER_FACTORS and ("qrel" in (TIER_FACTORS.get("split") or ()) or RECORD_LINES_X):
+        out["tf2_ref_qty"] = ref_qty               # agent tier2
     rb = qty_shape.band_of(ref_qty) if ref_qty and ref_qty > 0 else ""
     if qb and rb and qb != rb:
         a = tab.shape.get((family, unit, qb))
@@ -3075,7 +3452,7 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
 
 
 def estimate(tab, items, n_bidders, market="municipal", to_year=None,
-             target=None):
+             target=None, discount_f=None):
     """items: [{family, unit, quantity, size_bucket?}]  ->  expected low bid.
 
     Returns the market total, the discount actually used, the point estimate
@@ -3086,6 +3463,10 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
     and come back under `uncovered`; P50/P80 cover the rest; not_covered
     (the rule above COVERAGE_SCOPE) gives no estimate at all.  An item may
     carry `desc_norm` (else its description is folded) and `quote`.
+
+    discount_f (rule EF): the competition discount to use instead of f(n)
+    (and TxDOT's D1 value), for both halves -- the web app passes
+    expected_discount() when the user gives no bidder count.  None: f(n).
     """
     # The market argument picks the discount table, so a typo in it silently
     # swaps DFW municipal work onto the statewide highway discount.  Validate
@@ -3191,7 +3572,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         r = item_market_price(ptab, it["family"], it["unit"], q,
                               it.get("size_bucket") or "", to_year, market,
                               it.get("description") or "",
-                              _f(it.get("size_in")))
+                              _f(it.get("size_in")),
+                              bid_date=(target or {}).get("date"))
         r["item"] = it.get("item_no") or it.get("description") or ""
         r["allowance_like"] = allowance_like(it.get("family"), it.get("unit"),
                                              it.get("description") or "")
@@ -3295,7 +3677,12 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
     if tf_cfg is not None and getattr(tab, "tier_factors", None) is not None:
         D_tf = ((target or {}).get("date") or getattr(tab, "D", None)
                 or _dt.date.today().isoformat())
-        g_tf = tab.tier_factors.at(D_tf, market, tf_cfg.get("k", 5.0))
+        if tf_cfg.get("split"):                  # agents tier2 / tier2b
+            g_tf = tab.tier_factors.at(D_tf, market, tf_cfg.get("k", 5.0),
+                                       tf_cfg.get("nest", False), tf_cfg.get("k2"))
+            ty_tf = _tf2_year(to_year, D_tf)     # the evidence's age is counted to this year
+        else:
+            g_tf = tab.tier_factors.at(D_tf, market, tf_cfg.get("k", 5.0))
         want = tf_cfg.get("tiers", "all")
         num_ = den_ = 0.0
         for it, t in zip(items, trace):
@@ -3305,7 +3692,12 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
             if q_ <= 0:
                 continue
             tr_ = tier_of(t.get("price_key"))
-            lg = g_tf.get(tr_, 0.0) if (want == "all" or tr_ in want) else 0.0
+            if tf_cfg.get("split"):              # agents tier2 / tier2b: the finer key, else its tier
+                kk_ = _tf2_key(t, it, tf_cfg, ty_tf)
+                lg = (g_tf.get(kk_, g_tf.get(tr_, 0.0))
+                      if (want == "all" or tr_ in want) else 0.0)
+            else:
+                lg = g_tf.get(tr_, 0.0) if (want == "all" or tr_ in want) else 0.0
             a_ = t["price"] * q_
             num_ += a_ * math.exp(lg)
             den_ += a_
@@ -3439,11 +3831,17 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
             out["warnings"].append(
                 "T1: no D1 records (%s missing; calibrate_forward(write=True) "
                 "writes it) -- the production f(n) is used" % T1_FILE)
+    if discount_f is not None:
+        # rule EF (agent nbid): no bidder count was given -- the expected
+        # discount over the bidder counts of the schedule's history cell
+        # (expected_discount), not f of the one count shown; the bin notes
+        # below describe f(n)'s bin and do not apply to it
+        d = dict(d, f=discount_f, expected=True, extrapolated=False)
     out["discount"] = d
     if d["extrapolated"]:
         out["warnings"].append("bidder count %s priced off the %d-bidder bin"
                                % (n_bidders, d["bin"]))
-    if d["lettings"] < 20:
+    if d["lettings"] < 20 and not d.get("expected"):
         out["warnings"].append("that discount bin rests on %d lettings"
                                % d["lettings"])
     # V2: the P50 bid part is the geometric mean of the comparables price
@@ -3524,7 +3922,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 and math.isfinite(p30) and p30 > 0):
             out["p70_multiplier"] = 1.0 / p30
             out["expected_low_p70"] = mod_ / p30 + fv_
-            out["p70_calibration_n"] = _f(c.get("p70_calibration_n") or c.get("n"))
+            out["p70_calibration_n"] = _f(c.get("p70_calibration_n") or c.get("p70_n")
+                                          or c.get("n"))
         out["calibration_n"] = _f(c.get("n"))
         out["calibration_market"] = c.get("market")
     else:
@@ -4600,6 +4999,8 @@ class _ForwardDiscount:
 def tier_of(price_key):
     """Round 31: the pricing tier of a line's price key."""
     pk = price_key or ""
+    if pk.startswith("semantic_close") and SEM_ORDER:     # agent semorder
+        return SEM_ORDER.get("close_tier", "sem")
     if pk.startswith("semantic"):
         return "sem"                         # SEMANTIC_SAME
     if pk.startswith("token_close"):
@@ -4615,6 +5016,75 @@ def tier_of(price_key):
     if "size" in pk:
         return "size"
     return "other"
+
+
+def _tf2_attrs(t, it):
+    """agent tier2: [n_projects, vintage_year, token_match_jaccard, F1 factor, size-match bucket factor, the
+    family/size cell's median quantity, family] of one priced line (trace t, item it)."""
+    f1 = t.get("f1") or {}
+    sm = t.get("size_match") or {}
+    return [_f(t.get("n_projects")), _f(t.get("vintage_year")), _f(t.get("token_match_jaccard")),
+            _f(f1.get("factor")), (_f(sm.get("factor")) if "bucket_size" in sm else None),
+            _f(t.get("tf2_ref_qty")), it.get("family") or ""]
+
+
+def tf2_key(price_key, q, a, splits, to_year):
+    """agent tier2: the finer tier key of a line: tier_of(price_key) + one "|sub" per split that applies."""
+    tr = tier_of(price_key)
+    if not splits:
+        return tr
+    n, vy, jac, f1f, bk, rq, fam = a
+    sub = []
+    for sp in splits:
+        if sp == "depth" and tr in ("close", "near", "tok"):
+            sub.append("n5+" if (n or 0) >= 5 else "n<5")
+        elif sp == "age" and tr in ("close", "near", "tok"):
+            ty = _f(to_year)
+            sub.append("na" if (vy is None or ty is None) else ("old" if ty - vy >= 2 else "new"))
+        elif sp == "cls" and tr in ("band", "fam"):
+            sub.append("uncl" if fam in TF2_UNCLASSIFIED else "cls")
+        elif sp == "f1dir" and tr == "size":
+            sub.append("up" if (f1f or 1.0) > 1.0 else "dn")
+        elif sp == "bucket" and tr in ("band", "fam"):
+            sub.append("bk" if (bk is not None and bk != 1.0) else "nb")
+        elif sp == "qrel" and tr in ("fam", "size"):
+            sub.append("qna" if not (rq and rq > 0 and q and q > 0) else ("qhi" if q > 2.0 * rq else "qlo"))
+        elif sp == "jac" and tr == "tok":
+            sub.append("loose" if (jac is not None and jac < 0.5) else "firm")
+        elif sp == "semage" and tr == "sem":      # agent tier2b: the semantic tier's age
+            ty = _f(to_year)
+            sub.append("na" if (vy is None or ty is None) else ("old" if ty - vy >= 2 else "new"))
+    return "|".join([tr] + sub)
+
+
+def _tf2_year(to_year, D):
+    """agent tier2b: the year a line's evidence age is counted to: the schedule's own year (a back-test letting's
+    year; a NEW schedule's bid year), else the year of the date it is priced on (its bid date, else today)."""
+    if to_year:
+        return to_year
+    D = str(D or "")
+    return D[:4] if (D[:4].isdigit() and D != NEVER) else None
+
+
+def _tf2_key(t, it, cfg, to_year):
+    q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+    return tf2_key(t.get("price_key"), q, _tf2_attrs(t, it), cfg.get("split"), to_year)
+
+
+def _line_records_x(keys, items, trace):
+    """agent tier2 (RECORD_LINES_X, report only): per priced item [index of its key in the record's lines, our
+    amount, price key, quantity] + _tf2_attrs."""
+    idx, out = {}, []
+    for k in keys:
+        idx.setdefault(k, len(idx))
+    for k, it, t in zip(keys, items, trace):
+        if t.get("fixed_amount") or t.get("uncovered") or not t.get("price"):
+            continue
+        q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+        if q <= 0:
+            continue
+        out.append([idx[k], t["price"] * q, t.get("price_key") or "", q] + _tf2_attrs(t, it))
+    return out
 
 
 class TierFactors:
@@ -4677,7 +5147,10 @@ class TierFactors:
             wr = csv.writer(f)
             wr.writerow(["market", "tier", "ln_factor", "factor", "k"])
             for mk in markets:
-                for t, lg in sorted(self.at(NEVER, mk, k).items()):
+                cf_ = TIER_FACTORS or {}             # agents tier2 / tier2b: the finer keys
+                g_ = (self.at(NEVER, mk, k, cf_.get("nest", False), cf_.get("k2"))
+                      if cf_.get("split") else self.at(NEVER, mk, k))
+                for t, lg in sorted(g_.items()):
                     wr.writerow([mk, t, repr(lg), repr(math.exp(lg)), k])
 
     def load(self, path):
@@ -4691,7 +5164,7 @@ class TierFactors:
                     r["ln_factor"])
         return self
 
-    def at(self, D, market, k):
+    def at(self, D, market, k, nest=False, k2=None):
         if self.final is not None:
             return self.final.get(market, {})
         self._advance(D)
@@ -4705,7 +5178,25 @@ class TierFactors:
             return {t: (0.0 if st[0][t] < mw_.get(t, 0.0) else
                         (st[1][t] + kt_.get(t, k) * m) / (st[0][t] + kt_.get(t, k))
                         - m) for t in st[0]}
-        return {t: (st[1][t] + k * m) / (st[0][t] + k) - m for t in st[0]}
+        if not nest and (cfg_.get("split") or not any("|" in g for g in st[0])):
+            return {t: (st[1][t] + k * m) / (st[0][t] + k) - m for t in st[0]}
+        # agents tier2 / tier2b: each tier's sums over its sub-keys "tier|..."; nested, a sub-key is shrunk with k2
+        # toward its tier's shrunk mean.  Notes written with a split and read with none: each sub-key counts toward
+        # its tier only (the tiers' factors).
+        k2 = k if k2 is None else k2
+        Wt, St = {}, {}
+        for g in st[0]:
+            p_ = g.split("|", 1)[0]
+            Wt[p_] = Wt.get(p_, 0.0) + st[0][g]
+            St[p_] = St.get(p_, 0.0) + st[1][g]
+        mt = {p_: (St[p_] + k * m) / (Wt[p_] + k) for p_ in Wt}
+        out = {p_: mt[p_] - m for p_ in mt}
+        if nest:
+            for g in st[0]:
+                if "|" in g:
+                    p_ = g.split("|", 1)[0]
+                    out[g] = (st[1][g] + k2 * mt[p_]) / (st[0][g] + k2) - m
+        return out
 
 
 class _ForwardDiscountE(_ForwardDiscount):
@@ -4968,10 +5459,14 @@ class AsOfSource:
             self.tok_sz, _ = _sm_sizes(pool, sizes, pool_c, sizes_c)
         self.kinds = _forward_kinds(self.cells, avail)
         self.kinds_m, _ = muni_forward_kinds(pool_c, avail)
+        # CITY_RECENT (agent cityrb): the municipal lettings, for its scope "muni"
+        self.muni_lets = frozenset(r[1] for r in pool if r[0] == "municipal")
         self.sem_kind = None
         if SEMANTIC_SAME:
             self.sem_kind = _FwdKind(_desc_cells(pool_c), "desc", 1, avail)
             self.sem_kind.muni = {r[1] for r in pool_c if r[0] == "municipal"}
+            if SEMANTIC_TXDOT:                     # agent semtx: TxDOT's start rule
+                self.sem_kind.mkt = {r[1]: r[0] for r in pool_c}
         if "disc" in ELIGIBLE_FITS:
             # the per-letting totals calibrate_forward's discount refit reads
             lets = collections.defaultdict(
@@ -5023,6 +5518,7 @@ class AsOfSource:
         ft.tok_sz = self.tok_sz
         ft.tok_inv_all = self.cells.get("tok_inv_all")
         ft.sem_kind = self.sem_kind
+        ft.muni_lets = self.muni_lets           # CITY_RECENT (agent cityrb)
         ft.market_level = (getattr(tab, "market_level", None)
                            if MUNI_TXDOT_LEVEL else None)
         ft.calib = tab.calib
@@ -5114,6 +5610,51 @@ def _not_under_guard(trip, gamma, target=GUARD_TARGET):
             "under_share": (under / n) if n else None}
 
 
+def _p70_window_lo(dates, D, days, min_n):
+    """P70_RULE: the index of the first earlier letting inside the window before D (`dates` sorted, all < D):
+    dated on or after D - days, but at least the latest min_n."""
+    lo = bisect.bisect_left(dates, (_dt.date.fromisoformat(D[:10])
+                                    - _dt.timedelta(days=days)).isoformat())
+    return min(lo, max(0, len(dates) - min_n))
+
+
+def _p70_divisor(prior, lc, D, rule=None):
+    """P70's divisor for a letting dated D: `prior` = the market's earlier lettings, (date, part, owner-set money,
+    actual, ...) sorted by date, all dated before D; lc = P50's centring at D.  Returns (p30, n used).  rule None:
+    production's pooled 30th percentile; else P70_RULE's window or location-scale fit."""
+    cen = [(t[1] * lc + t[2]) / t[3] for t in prior]
+    if not rule:
+        rs = sorted(cen)
+        return rs[int(0.30 * (len(rs) - 1))], len(rs)
+    dates = [t[0] for t in prior]
+    a, days, mn = rule["alpha"], rule["days"], rule["min_n"]
+    lo = _p70_window_lo(dates, D, days, mn)
+    if rule["mode"] == "window":
+        rs = sorted(cen[lo:])
+        return rs[int(a * (len(rs) - 1))], len(rs)
+    if rule["mode"] != "ls":
+        raise ValueError(rule["mode"])
+    lg = [math.log(x) for x in cen]
+    e = []
+    for i in range(len(prior)):
+        hi_i = bisect.bisect_left(dates, dates[i])     # letting i's own earlier lettings
+        if hi_i < mn:
+            continue
+        lo_i = _p70_window_lo(dates[:hi_i], dates[i], days, mn)
+        e.append(lg[i] - statistics.median(lg[lo_i:hi_i]))
+    if len(e) < mn:
+        rs = sorted(cen)
+        return rs[int(0.30 * (len(rs) - 1))], len(rs)
+    e.sort()
+    return (math.exp(statistics.median(lg[lo:]) + e[int(a * (len(e) - 1))]),
+            len(cen) - lo)
+
+
+def _p70_next(trip):
+    """P70_RULE: the date a NEW schedule's published p30 is fitted for, the day after the market's last letting."""
+    return (_dt.date.fromisoformat(trip[-1][0][:10]) + _dt.timedelta(days=1)).isoformat()
+
+
 def calibrate_forward(write=True, per_letting=None, fitted=None):
     """The interval, measured as a NEW letting meets it: every letting priced
     by estimate() itself on ForwardTables at its own date (reference cells,
@@ -5175,6 +5716,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
     lch = LowConfShare(pool, avail) if LOWCONF else None   # low confidence (display)
     tfs = TierFactors() if TIER_FACTORS else None          # round 31
+    muni_lets = frozenset(r[1] for r in pool if r[0] == "municipal")   # CITY_RECENT
     if fitted is not None:
         if cells_m is None:
             # the leak guards check MC's cells even while MUNI_CELLS is off
@@ -5189,6 +5731,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                 if SEMANTIC_SAME else None)          # SEMANTIC_SAME
     if sem_kind is not None:                         # agent_sem2: min history
         sem_kind.muni = {r[1] for r in pool_c if r[0] == "municipal"}
+        if SEMANTIC_TXDOT:                           # agent semtx
+            sem_kind.mkt = {r[1]: r[0] for r in pool_c}
     lets = collections.defaultdict(
         lambda: {"bt": collections.defaultdict(float), "win": set(),
                  "sched": {}, "mk": "", "rows": collections.defaultdict(list),
@@ -5284,6 +5828,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.tok_sz = tok_sz                  # agent size: SIZE_MATCH
             ft.tok_inv_all = cells.get("tok_inv_all")
             ft.sem_kind = sem_kind               # SEMANTIC_SAME
+            ft.muni_lets = muni_lets             # CITY_RECENT (agent cityrb)
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
@@ -5348,7 +5893,10 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                     continue
                 a_ = agg_.setdefault(k_, [0.0, collections.Counter()])
                 a_[0] += p_ * q_
-                a_[1][tier_of(t_.get("price_key"))] += 1
+                if TIER_FACTORS.get("split"):     # agents tier2 / tier2b: the finer key
+                    a_[1][_tf2_key(t_, it_, TIER_FACTORS, _tf2_year(yr, D))] += 1
+                else:
+                    a_[1][tier_of(t_.get("price_key"))] += 1
             ba_ = d.get("bamt_all") or {}
             obs_, tot_ = [], sum(v[0] for v in agg_.values())
             for k_, (ours_, tc_) in agg_.items():
@@ -5393,6 +5941,9 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             if COVERAGE_SCOPE:
                 rec.update(cv)
             if RECORD_LINES:
+                if RECORD_LINES_X and TIER_FACTORS:   # agent tier2 (report only)
+                    rec["lines_x"] = _line_records_x(keys, items, r["trace"])
+                    rec["to_year_x"] = yr or None
                 rec["lines"] = _line_records(d, sched, items, keys,
                                              r["trace"], unc, ok)
             per_letting.append(rec)
@@ -5407,6 +5958,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
         lc = _centre(plain)
         cen = sorted((c * lc + fx) / w for c, fx, w in plain)
         q = lambda pp: cen[int(pp * (len(cen) - 1))]
+        p70r_ = (_p70_divisor(trip, lc, _p70_next(trip), P70_RULE)
+                 if P70_RULE and mk in P70_RULE["markets"] else None)
         g = (_not_under_guard(trip, GUARD_GAMMA[mk]) if mk in GUARD_GAMMA
              else None)
         lvl = g["alpha"] if g else GUARD_TARGET
@@ -5419,7 +5972,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                          "over_share_centred": round(
                              sum(1 for x in cen if x >= 1.0) / len(cen), 6),
                          "p10": round(q(.10), 6), "p20": round(q(.20), 6),
-                         "p25": round(q(.25), 6), "p30": round(q(.30), 6),
+                         "p25": round(q(.25), 6),
+                         "p30": round(p70r_[0] if p70r_ else q(.30), 6),
                          "p75": round(q(.75), 6),
                          "p80": round(q(.80), 6), "p90": round(q(.90), 6),
                          "quantiles_basis": "centred",
@@ -5440,6 +5994,12 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                          "discount_table": "forward_refit",
                          "mode": "forward_production_path",
                          "train_scope": "public_external_only"})
+        if P70_RULE:            # which p30 rule, on how many lettings
+            rows_out[-1].update({
+                "p70_rule": ("%s%d_a%.2f_min%d" % (P70_RULE["mode"], P70_RULE["days"],
+                                                    P70_RULE["alpha"], P70_RULE["min_n"])
+                             if p70r_ else "pooled_a0.30"),
+                "p70_n": p70r_[1] if p70r_ else len(cen)})
         if COVERAGE_SCOPE:
             # the actual is the covered low bid (COVERAGE_SCOPE); how many
             # lettings it moved and how many it dropped as not covered
@@ -5654,12 +6214,17 @@ def forward_scores(per_letting, guard=True, b_records=None):
                         continue
                     a, p = bc[0], bc[1]
                 errs = []
+                p70r = (_p70_divisor(trip[:i], lc, D, P70_RULE)
+                        if P70_RULE and market in P70_RULE["markets"] else None)
                 for d, c, fx, w, k in trip[i:j]:
                     p50 = (c * lc + fx) / w
                     p80_ = ((c * lc / p + fx) / w if FACE_VALUE_FIXED
                             else p50 / p)
                     by[k].update({"p50": p50, "p80": p80_, "alpha": a,
                                   "centring": lc, "divisor": p, "n_prior": i})
+                    if p70r is not None:        # P70_RULE: P70 / actual
+                        by[k].update({"p70": (c * lc / p70r[0] + fx) / w,
+                                      "p70_divisor": p70r[0], "p70_n": p70r[1]})
                     if bc is not None:
                         by[k]["p80_from_b"] = True
                     got.append(by[k])
@@ -6059,6 +6624,19 @@ def _selftest():
     chk("13 P70 leaves P50/P80 unchanged",
         (r13p70["expected_low"], r13p70["expected_low_p80"]),
         (r13["expected_low"], r13["expected_low_p80"]))
+    # 13b P70_RULE (agent p70): P70's divisor from the recent lettings; twelve monthly lettings, actual = 1 / ratio
+    pr13 = [("2024-%02d-01" % m_, 1.0, 0.0, x_) for m_, x_ in zip(
+        range(1, 13), (1.25, 1.0, 0.8, 1.1, 0.9, 1.2, 1.05, 0.95, 1.15, 0.85, 1.3, 0.7))]
+    w13 = {"markets": ("municipal",), "mode": "window", "days": 182, "min_n": 4, "alpha": 0.5}
+    chk("13b P70 rule off: the pooled 30th percentile",
+        tuple(round(v_, 6) for v_ in _p70_divisor(pr13, 1.0, "2025-01-01")), (round(1 / 1.15, 6), 12.0))
+    chk("13b P70 window: the lettings of the last 182 days",
+        tuple(round(v_, 6) for v_ in _p70_divisor(pr13, 1.0, "2025-01-01", w13)), (round(1 / 0.95, 6), 5.0))
+    chk("13b P70 window: at least min_n, the latest ones",
+        tuple(round(v_, 6) for v_ in _p70_divisor(pr13, 1.0, "2025-01-01", dict(w13, days=60, alpha=0.30))),
+        (round(1 / 1.3, 6), 4.0))
+    chk("13b P70 window: a new schedule's date is the day after the last",
+        _p70_next(pr13), "2024-12-02")
 
     # 14 a year past the index's last row is carried flat -- never priced
     #    at its vintage with the escalation silently dropped -- and said so
@@ -7160,6 +7738,41 @@ def _selftest():
     chk("40 tier factors: on in production (letting level, municipal)",
         (TIER_FACTORS["level"], tuple(TIER_FACTORS["markets"])),
         ("letting", ("municipal",)))
+    # 40b. agents tier2 / tier2b: the age keys of the word tiers and of the semantic tier, each nested under
+    #      its tier (a sub-key shrunk toward its tier's shrunk mean; an unseen sub-key takes its tier's factor);
+    #      the year a NEW schedule counts the age to; the as-of notes carry the sub-keys
+    a40b = [3, 2021.0, 0.6, None, None, None, ""]
+    chk("40b tier factors: the age keys (old >= 2 years, else new)",
+        (tf2_key("token_close", 1.0, a40b, ("age", "semage"), "2024"),
+         tf2_key("semantic_same", 1.0, [3, 2023.5, None, None, None, None, ""],
+                 ("age", "semage"), "2024"),
+         tf2_key("token_match", 1.0, a40b, ("age",), "2024"),
+         tf2_key("family", 1.0, a40b, ("age", "semage"), "2024"),
+         tf2_key("token_near", 1.0, [3, None, None, None, None, None, ""], ("age",), "2024")),
+        ("close|old", "sem|new", "tok|old", "fam", "near|na"))
+    chk("40b tier factors: the age is counted to the bid year, else to the pricing date's year (today)",
+        (_tf2_year("2024", "2026-11-30"), _tf2_year(None, "2026-11-30"), _tf2_year("", NEVER)),
+        ("2024", "2026", None))
+    tf40b = TierFactors()
+    tf40b.note("2024-01-01", "municipal", [("sem|old", 1.0, -1.0), ("sem|new", 1.0, 1.0)])
+    tf40b.note("2024-01-01", "municipal", [("close|new", 2.0, 0.5)])
+    g40b = tf40b.at("2024-02-01", "municipal", 0.0, True, 0.0)
+    chk("40b tier factors: nested sub-keys and their tier's entry",
+        (round(g40b["sem|old"], 6), round(g40b["sem|new"], 6), round(g40b["sem"], 6),
+         round(g40b["close"], 6)), (-1.25, 0.75, -0.25, 0.25))
+    g40c = TierFactors.at_notes(tf40b.log).at("2024-02-01", "municipal", 0.0, True, 0.0)
+    _tf40 = globals()["TIER_FACTORS"]
+    globals()["TIER_FACTORS"] = dict(_tf40 or {}, split=None)
+    try:
+        g40d = TierFactors.at_notes(tf40b.log).at("2024-02-01", "municipal", 0.0)
+    finally:
+        globals()["TIER_FACTORS"] = _tf40
+    chk("40b tier factors: the as-of notes carry the sub-keys; read without a split, their tiers",
+        (g40c == g40b, sorted(g40d), round(g40d["sem"], 6), round(g40d["close"], 6)),
+        (True, ["close", "sem"], -0.25, 0.25))
+    chk("40b tier factors: the age split on in production (S_AGEK2)",
+        (tuple(TIER_FACTORS.get("split") or ()), TIER_FACTORS.get("nest"),
+         TIER_FACTORS.get("k")), (("age", "semage"), True, 2.0))
 
     # 41. SEMANTIC_SAME: its own tier; the identity guards; on in production
     chk("41 semantic tier: its own tier for TIER_FACTORS",
@@ -7189,6 +7802,12 @@ def _selftest():
         (_sem_history(_K41, "2020-06-01", True), _sem_history(_K41, "2021-06-01", True),
          _sem_history(_K41, "2021-06-01"), SEMANTIC_SAME.get("min_muni_lettings")),
         (1, 2, 3, 100))
+
+    # 41b. SEM_ORDER (agent semorder): city lines only; the tiers of its price keys
+    chk("41b semantic order: city only; its keys' tiers",
+        (tuple((SEM_ORDER or {}).get("markets", ("municipal",))), (SEM_ORDER or {}).get("close_thr"),
+         tier_of("semantic_same"), tier_of("token_jaccard")),
+        (("municipal",), 0.8, "sem", "tok"))
 
     # 42. CLOSE_RECENT (agent txdot's RB1): the months-back date; TxDOT only;
     #     the open top band and other markets keep all history
@@ -7221,6 +7840,98 @@ def _selftest():
     #     of its own stays blank for the user, like any other no-price line
     chk("45 no-price lines are never filled with the typical line",
         TYPICAL_LINE_FILL, False)
+
+    # 46. SEMANTIC_TXDOT (agent semtx's TX75W): the semantic tier for TxDOT
+    #     lines too, with TxDOT's own start rule; city lines keep SEMANTIC_SAME
+    chk("46 semantic tier for TxDOT: on, TxDOT only, its settings",
+        (bool(SEMANTIC_TXDOT), _sem_tx("municipal"), _sem_tx("txdot")["thr"],
+         _sem_tx("txdot")["K"], _sem_tx("txdot").get("start"),
+         tuple(SEMANTIC_SAME["markets"])),
+        (True, None, 0.75, 3, ('txdot', 100), ("municipal",)))
+
+    class _K46:                       # two description cells, three lettings
+        c = {("a", "EA"): {"m1": [], "t1": []}, ("b", "EA"): {"t2": []}}
+        av = {"m1": "2020-01-01", "t1": "2020-02-01", "t2": "2021-01-01"}
+        mkt = {"m1": "municipal", "t1": "txdot", "t2": "txdot"}
+    chk("46 semantic tier for TxDOT: the start rule counts the market's "
+        "lettings before D",
+        (_sem_history_mk(_K46, "2020-06-01", "txdot"),
+         _sem_history_mk(_K46, "2021-06-01", "txdot"),
+         _sem_history_mk(_K46, "2021-06-01", "municipal")), (1, 2, 1))
+    chk("46 semantic tier for TxDOT: a neighbour must share a content word",
+        (sorted(_sem_words("16 in double shoulder plate")),
+         sorted(_sem_words("cut in 16 in x 16 in tee")), _sem_words("16")),
+        (["double", "plate", "shoulder"], ["cut", "tee"], frozenset()))
+
+    # 46. CITY_RECENT (agent cityrb): RB1's recent-price blend on city lines.  The window [D - m, D): the
+    #     first with a (municipal) letting; the open band keeps all history; the window's end is the
+    #     tables' date, else the bid date (published tables), else none; TxDOT's rule is unchanged
+    tk46 = frozenset(item_tokens.tokens("storm drain pipe rcp"))
+    qb46 = qty_shape.band_of(20.0)
+    k46 = (tk46, "LF", qb46)
+    obs46 = [("2021-05-01", "L2", 9.0, 20.0, ""), ("2022-01-01", "L0", 8.0, 20.0, ""),
+             ("2025-06-01", "L1", 16.0, 20.0, ""), ("2025-09-01", "T1", 40.0, 20.0, "")]
+
+    class _K46:
+        def obs(self, k, D):
+            return [o for o in obs46 if o[0] < D] if k == k46 else []
+
+    class _T46:
+        pass
+    t46 = _T46()
+    t46.tok_kind, t46.D, t46.close_D = _K46(), None, "9999-12-31"
+    t46.tok_inv_all = {"LF": {w: [k46] for w in tk46}}
+    t46.muni_lets = frozenset(("L0", "L1", "L2"))
+
+    def p46(tab, bd, mk="municipal"):
+        r_ = _close_first(tab, tk46, "LF", qb46, 20.0, "2026", mk, bid_date=bd)
+        return (round(r_["out"]["price"], 6), r_["out"]["n_projects"],
+                (r_["out"].get("close_recent") or {}).get("months"))
+    g46 = globals()
+    old46 = g46["CITY_RECENT"]
+    try:
+        g46["CITY_RECENT"] = dict(CITY_RECENT_SETTINGS, scope="muni", min_n=1, w=0.5, n="all")
+        pub46 = (p46(t46, "2026-01-01"), p46(t46, None), p46(t46, "2026-01-01", "txdot"))
+        t46.D = "2026-01-01"
+        fwd46 = p46(t46, None)
+        t46.D = None
+        win46 = (_city_recent(t46, [(1.0, k46, obs46)], "2025-03-01", qb46),
+                 _city_recent(t46, [(1.0, k46, obs46)], "2026-01-01", "25000+"))
+        g46["CITY_RECENT"] = dict(CITY_RECENT_SETTINGS, scope=None, min_n=1, w=0.5, n="all")
+        any46 = p46(t46, "2026-01-01")
+    finally:
+        g46["CITY_RECENT"] = old46
+    chk("46 city recent window on the published tables: the bid date ends the window (municipal "
+        "lettings: sqrt(16 x 12.5)); no date keeps all history; TxDOT: the RB1 fix ends its window at the "
+        "bid date too (all lettings: sqrt(28 x 12.5), 2 in the window)",
+        pub46, ((round((16.0 * 12.5) ** 0.5, 6), 4, 12), (12.5, 4, None),
+                (round((28.0 * 12.5) ** 0.5, 6), 2, 12)))
+    chk("46 city recent window on forward / as-of tables: the tables' date ends it", fwd46,
+        (round((16.0 * 12.5) ** 0.5, 6), 4, 12))
+    chk("46 city recent window: nothing on or after D; the open band keeps all history; any scope "
+        "takes the TxDOT letting", (win46, any46), ((None, None), (round((28.0 * 12.5) ** 0.5, 6), 4, 12)))
+    with production_b():
+        b46 = CITY_RECENT
+    with pricing_rule(city_recent=False):
+        o46 = CITY_RECENT
+    chk("46 city recent window: on in production (city), off in production B and when switched off; "
+        "TxDOT's rule unchanged",
+        (CITY_RECENT == CITY_RECENT_SETTINGS, b46, o46, tuple(CLOSE_RECENT["markets"]), CLOSE_RECENT["w"]),
+        (True, None, None, ("txdot",), 0.5))
+
+    # 46c. the RB1 fix (batch 4, agent integrator; agent cityrb's REPORT 7a): TxDOT's recent window ends at the
+    #      tables' date (forward / as-of tables, before any bid date), else at the schedule's bid date (the
+    #      published tables), else at close_D (all history); a letting on or after the end never enters it
+    t46.D = "2025-09-01"
+    fwd46c = p46(t46, "2026-01-01", "txdot")
+    t46.D = None
+    chk("46c RB1 window (TxDOT): the tables' date ends it (forward / as-of); no tables' date and no bid "
+        "date: all history; nothing on or after the window's end",
+        (fwd46c, p46(t46, None, "txdot"),
+         _close_recent([(1.0, "c", [("2025-06-01", "L1", 10.0, 1.0, "2025"),
+                                    ("2026-02-01", "L9", 99.0, 1.0, "2026")])],
+                       "2026-01-01", "txdot", "10-50")[1:]),
+        ((12.0, 1, 12), (12.5, 4, None), (12, 1)))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

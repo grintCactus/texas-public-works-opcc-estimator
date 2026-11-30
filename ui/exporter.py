@@ -247,6 +247,10 @@ def sections(result: Dict[str, Any]) -> List[tuple]:
     out.append(("Competition", None, [
         ["Bidders used", comp.get("n_bidders"), comp.get("source")],
         ["Discount factor f(n)", comp.get("f"),
+         ("no bidder count entered: the average (geometric mean) of f(n) "
+          "over the bidder counts of %s earlier %s"
+          % (sug.get("history_lettings"), sug.get("cell_label")))
+         if comp.get("expected_discount") is not None else
          "%s table, %s-bidder bin, %s lettings%s" % (
              comp.get("table"), comp.get("bin"), comp.get("lettings"),
              "; size-aware D1 discount (TxDOT T1)" if comp.get("d1") else "")],

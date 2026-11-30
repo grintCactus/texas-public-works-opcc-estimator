@@ -472,7 +472,9 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
         n = Lc["n"]
         if n not in comp_cache:
             dC = E.discount(tab, n, mk)
-            comp_cache[n] = ((dT["f"] / dC["f"]) if (dT and dC and dC["f"])
+            # rule EF (agent nbid): f_T, the discount the line prices use
+            # (= f(n_T) unless estimate() was given discount_f)
+            comp_cache[n] = ((fT / dC["f"]) if (dT and dC and dC["f"])
                              else 1.0)
         return comp_cache[n]
 
