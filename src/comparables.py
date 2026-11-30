@@ -255,7 +255,8 @@ def prepare(rows, avail, market, clean, never, min_items, E=None):
             if (el if ELIGIBLE else not isls):
                 nonls += q * u
             lines.append({"iid": iid, "unit": un, "q": q, "u": u,
-                          "rm": removal_only(dn), "ls": isls, "el": el})
+                          "rm": removal_only(dn), "ls": isls, "el": el,
+                          "dn": dn})                 # agent txshare: the item's words
             if SIZE_MATCH:                        # agent size
                 lines[-1]["sz"] = DESC_SIZE.get(dn)
         low = d["bt"][next(iter(d["win"]))]
@@ -395,11 +396,14 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
     rows = []
     w_key = collections.defaultdict(float)
     priced_key = set()
+    sh_of = {}                                       # agent txshare (SHCM): ki -> share item
     for ln in rec["lines"]:
         if ln["fx"]:
             continue
         ki, q, p = ln["ki"], ln["q"], ln["p"]
         rows.append((ki, q, p))
+        if ln.get("sh") is not None:
+            sh_of[ki] = tuple(ln["sh"])
         if p:
             w_key[ki] += p * q
             priced_key.add(ki)
@@ -482,7 +486,11 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
         amt_nonls = 0.0
         out = []
         ls_pending = []
+        sh_pending = []
         for ki, q, p in rows:
+            if ki in sh_of:                          # agent txshare (SHCM): after the other lines
+                sh_pending.append((ki, q, p))
+                continue
             info = kinfo[ki]
             szm = info.get("szm")
             cands = []
@@ -526,6 +534,44 @@ def price_target(ctx, rec, keys_full, tab, beta, gamma, E, owner=None,
             a = wmedian(pv) * q
             out.append((ki, q, a, True))
             amt_nonls += a
+        if sh_pending:
+            # agent txshare (SHCM): a share item = each comparable's own share (its winner's amount on the item /
+            # its eligible amount less the share items present here) x this schedule's other lines in CMP,
+            # weighted median over the comparables holding the item, spread by quantity; no vote: its line
+            # amount (as an unmatched line)
+            shs = set(sh_of.values())
+            tq = collections.defaultdict(float)
+            for ki, q, p in sh_pending:
+                tq[sh_of[ki]] += q
+            ratio = {}
+            for it_ in shs:
+                pv = []
+                for sc in comps:
+                    S, _, _, ci, Oc = sc
+                    Lc = ctx.L[ci]
+                    a_it = a_sh = 0.0
+                    for ln in Lc["lines"]:
+                        if not ln.get("el", True):
+                            continue
+                        k_ = (ln.get("dn"), ln["unit"])
+                        if k_ in shs:
+                            a_sh += ln["u"] * ln["q"]
+                            if k_ == it_:
+                                a_it += ln["u"] * ln["q"]
+                    rest_c = Lc["nonls"] - a_sh
+                    if a_it > 0 and rest_c > 0:
+                        pv.append((a_it / rest_c, S))
+                ratio[it_] = wmedian(pv) if pv else None
+            base_t = amt_nonls
+            for ki, q, p in sh_pending:
+                r_ = ratio.get(sh_of[ki])
+                if r_ is not None and base_t > 0 and tq[sh_of[ki]] > 0:
+                    a = r_ * base_t * q / tq[sh_of[ki]]
+                    out.append((ki, q, a, True))
+                else:
+                    a = (p or 0.0) * q * fT
+                    out.append((ki, q, a, False))
+                amt_nonls += a
         for ki, q, cands in ls_pending:
             pv = []
             for S, Lc, ln, j in cands:

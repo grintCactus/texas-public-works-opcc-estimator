@@ -81,24 +81,27 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 4, 2026-11-30, p50fix/agent_integrator/fwd/fwd_STACKB_ef.json
-#: (score/acc_for_ui_STACKB_ef.json) -- tier factors by evidence age, the expected
-#: discount, the city's 730-day P70, the TxDOT semantic tier with a shared word,
-#: the city semantic guards and order, city recent prices, TxDOT's recent window
-#: on the published tables -- on top of size match, the semantic tier (100-letting
-#: start), TxDOT's recent-window blend and the no-price rule of 2026-11-29.
+#: expected discount): batch 5, 2026-11-30, p50fix/agent_integrator5/fwd/fwd_B_WTD_TX_ef.json
+#: (score/acc_for_ui_B_WTD_TX_ef.json) -- evidence-age tier factors only on at least
+#: 10 lettings' worth, TxDOT other-band references within x3 of the nearest quantity,
+#: TxDOT same-item references weighted by quantity distance across band edges, and
+#: TxDOT P70 / P80 widths by the loose / semantic share -- on top of batch 4 (tier
+#: factors by evidence age, the expected discount, the city's 730-day P70, the TxDOT
+#: semantic tier with a shared word, the city semantic guards and order, city recent
+#: prices, TxDOT's recent window on the published tables), size match, the semantic
+#: tier (100-letting start), TxDOT's recent-window blend and the no-price rule.
 #: Update it whenever an estimator change is adopted.
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 236, "p50_median_error": 0.166,
-                  "p80_under": 0.119, "median_overshoot": 0.395,
-                  "as_of": "2026-11-30 (expected bidders; batch 4 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "lettings": 236, "p50_median_error": 0.165,
+                  "p80_under": 0.119, "median_overshoot": 0.396,
+                  "as_of": "2026-11-30 (expected bidders; batch 5 on batch 4 and rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
-              "lettings": 802, "p50_median_error": 0.146,
-              "p80_under": 0.130, "median_overshoot": 0.316,
-              "as_of": "2026-11-30 (expected bidders; batch 4 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "lettings": 802, "p50_median_error": 0.144,
+              "p80_under": 0.135, "median_overshoot": 0.308,
+              "as_of": "2026-11-30 (expected bidders; batch 5 on batch 4 and rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -107,8 +110,8 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7669], [0.85, 0.6907], [0.9, 0.5975], [0.95, 0.5085], [1.0, 0.4153], [1.05, 0.3347], [1.1, 0.2839], [1.15, 0.2203], [1.2, 0.1822], [1.25, 0.1483], [1.3, 0.1102], [1.35, 0.0847], [1.4, 0.072], [1.45, 0.0678], [1.5, 0.0636], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0466], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
-    "txdot": [[0.8, 0.8117], [0.85, 0.7369], [0.9, 0.6596], [0.95, 0.5599], [1.0, 0.485], [1.05, 0.399], [1.1, 0.298], [1.15, 0.2294], [1.2, 0.1683], [1.25, 0.1322], [1.3, 0.106], [1.35, 0.0761], [1.4, 0.0586], [1.45, 0.0474], [1.5, 0.0399], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0187], [1.75, 0.0162], [1.8, 0.0125], [1.85, 0.0125], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.0062]],
+    "municipal": [[0.8, 0.7669], [0.85, 0.6864], [0.9, 0.5975], [0.95, 0.5127], [1.0, 0.4153], [1.05, 0.3305], [1.1, 0.2839], [1.15, 0.2203], [1.2, 0.1822], [1.25, 0.1483], [1.3, 0.1059], [1.35, 0.0847], [1.4, 0.072], [1.45, 0.0678], [1.5, 0.0636], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0466], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
+    "txdot": [[0.8, 0.8055], [0.85, 0.7344], [0.9, 0.6584], [0.95, 0.5736], [1.0, 0.485], [1.05, 0.394], [1.1, 0.2968], [1.15, 0.2307], [1.2, 0.1671], [1.25, 0.1322], [1.3, 0.1022], [1.35, 0.0686], [1.4, 0.0561], [1.45, 0.0474], [1.5, 0.0387], [1.55, 0.0337], [1.6, 0.0224], [1.65, 0.0175], [1.7, 0.0162], [1.75, 0.0162], [1.8, 0.0125], [1.85, 0.0087], [1.9, 0.0087], [1.95, 0.0075], [2.0, 0.005]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -349,6 +352,56 @@ _WHY_PLAIN = {
     "no price_reference entry": "no earlier bids for this item type in this unit",
     "no reference cell": "no earlier bids for this item type in this unit",
 }
+
+
+def _bw_take(bw, key, e, q0):
+    """agent band (BAND_WINDOW): does the estimator keep this listed letting e of cell key for a line of quantity
+    q0 -> (scale by the other-band factor?, weight), or None (left out)."""
+    own = key[2] == bw.get("band")
+    mode = bw.get("mode")
+    if mode == "union" and own:
+        return (False, 1.0)
+    qe = e.get("quantity")
+    if not qe or qe <= 0 or not q0 or q0 <= 0:
+        return None
+    lnF = math.log(float(bw["F"]))
+    dq = abs(math.log(q0 / qe))
+    if dq > lnF + 1e-12:
+        return None
+    w = 1.0
+    if mode == "weight":
+        w = 1.0 - dq / lnF
+        if w <= 1e-9:
+            return None
+    return (not own, w)
+
+
+def _bw_wmed(vals, ws):
+    """agent band: the weighted median (estimate_low_bid._bw_median's algorithm; equal weights = the median)."""
+    pr = sorted(zip(vals, ws))
+    W = math.fsum(ws)
+    acc, half, eps = 0.0, W / 2.0, 1e-12 * W
+    for i, (v, w) in enumerate(pr):
+        acc += w
+        if acc >= half - eps:
+            if abs(acc - half) <= eps and i + 1 < len(pr):
+                return (v + pr[i + 1][0]) / 2.0
+            return v
+    return pr[-1][0]
+
+
+def _bw_text(bw):
+    """agent band: the derivation's words for a centred reference set (empty without one)."""
+    if not bw:
+        return ""
+    sc = ("; those of other bands scaled by (this quantity / its quantity) ^ %.2f, within x0.5 to x2"
+          % bw["beta"]) if bw.get("beta") is not None else ""
+    if bw.get("mode") == "union":
+        return ("; with the projects just across the quantity band's edge, within x%.2f of this quantity%s"
+                % (float(bw["F"]), sc))
+    return ("; the projects whose quantity is within x%.2f of this line's, from any quantity band%s%s"
+            % (float(bw["F"]), ", weighted by closeness in quantity (a weighted median)"
+               if bw.get("mode") == "weight" else "", sc))
 
 
 def _later_note(later, undated):
@@ -2472,6 +2525,13 @@ class ProductionEngine:
             basis = ("Mobilization as a share of the rest of the job "
                      "(%.1f%%, as on TxDOT jobs)"
                      % (100 * (t.get("mobilization_ratio") or 0)))
+        elif pk in ("job_share", "job_share_blend"):   # agent txshare (JOB_SHARE)
+            js_ = t.get("job_share") or {}
+            basis = ("Priced as a share of this job (%.2f%% of it, as on %s earlier TxDOT jobs%s)"
+                     % (100 * (js_.get("share") or 0), js_.get("n_used") or "the",
+                        " of this size" if js_.get("scope") == "class" else ""))
+            if pk == "job_share_blend":
+                basis += " · blended with the usual unit price"
         else:
             first = (t.get("why") or ["no reference cell"])[0]
             basis = "Your price: the model does not price this line (%s)" % plain_why(first)
@@ -3169,6 +3229,20 @@ class ProductionEngine:
                                        money(t.get("mobilization_base") or 0),
                                        nl if nl is not None else "the",
                                        tail)))
+        if pk in ("job_share", "job_share_blend"):     # agent txshare (JOB_SHARE)
+            js_ = t.get("job_share") or {}
+            return dict(base, special="share", text=(
+                "Priced as a share of this job: on TxDOT jobs this item follows the size of the job more "
+                "closely than its own unit. %.2f%% (the median share of the bids of %s earlier TxDOT lettings%s) "
+                "of the job, %s: the schedule's other eligible lines at market level, %s, grossed up for "
+                "the share-priced items; spread over the item's quantity: %s/%s.%s%s"
+                % (100 * (js_.get("share") or 0), js_.get("n_used") or "the",
+                   " of this size class" if js_.get("scope") == "class" else "",
+                   money(js_.get("total") or 0), money(js_.get("base") or 0),
+                   money(js_.get("unit_price_share") or 0), unit,
+                   (" Blended with the usual unit price %s at weight %.2f on the share."
+                    % (money(js_.get("unit_price_tiers") or 0), js_.get("w") or 0))
+                   if pk == "job_share_blend" else "", tail)))
         if pk == "removal_typical_line":
             return dict(base, special="typical_line", text=(
                 "Removal-only line with no removal history: priced at this "
@@ -3384,16 +3458,33 @@ class ProductionEngine:
         used = set(t.get("close_lets") or [])
         qadj = pk.endswith("_other_band")
         beta = t.get("close_beta") or 0.0
+        bw = t.get("band_window") or None      # agent band: BAND_WINDOW, the per-letting rule below
+        if bw:
+            qadj = False
+        wts = []
         q0 = _f(it.get("quantity"), 0.0) or 0.0
         smn = t.get("size_match") or {}
         s_t = _f(it.get("size_in"))
         tsz = getattr(self.tab, "tok_sz", None) or {}
         sm_tol = ((getattr(E, "SIZE_MATCH", None) or {}).get("tol", 0.01))
         esc_cache, vals, ents, seen = {}, [], [], set()
+        # agent txtail (TXTAIL ob_near): from other quantity bands the estimator kept only the lettings whose
+        # quantity lies within a factor F of the one nearest to this line's; the nearest is always kept
+        obn = t.get("ob_near") if qadj else None
+        ob_lim = None
+        if obn and q0 > 0:
+            ds_ = [abs(math.log(q0 / e["quantity"])) for key in cells
+                   for e in self.refs.entries(self.refs.members("tok", key))
+                   if e["key"] in used and e["quantity"] and e["quantity"] > 0]
+            if ds_:
+                ob_lim = min(ds_) + math.log(obn["factor"]) + 1e-12
         for key in cells:
             for e in self.refs.entries(self.refs.members("tok", key)):
                 if e["key"] not in used:
                     continue
+                if ob_lim is not None and not (e["quantity"] and e["quantity"] > 0 and
+                                               abs(math.log(q0 / e["quantity"])) <= ob_lim):
+                    continue        # TXTAIL: not among the quantities nearest to this line's
                 if smn.get("rule") == "dropped" and s_t and E._sm_class(
                         s_t, (tsz.get(key) or {}).get(e["key"]), sm_tol):
                     continue        # SIZE_MATCH dropped this other-size letting here
@@ -3410,11 +3501,19 @@ class ProductionEngine:
                         f *= (s_t / s_o) ** smn["k"]
                 if qadj and e["quantity"] and q0 > 0:
                     f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** beta))
+                if bw:                          # agent band: the set centred on this quantity
+                    bwt = _bw_take(bw, key, e, q0)
+                    if bwt is None:
+                        continue
+                    if bwt[0]:
+                        f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** bw["beta"]))
+                    wts.append(bwt[1])
                 vals.append(e["median_unit"] * f)
                 if (e["key"], y) not in seen:
                     seen.add((e["key"], y))
                     ents.append(e)
-        price = statistics.median(vals) if vals else None
+        price = ((_bw_wmed(vals, wts) if (bw and bw.get("mode") == "weight")
+                  else statistics.median(vals)) if vals else None)   # agent band
         tp = t.get("price")
         bl = t.get("blend")                     # round 29: a thin city price
         close_price = price
@@ -3424,7 +3523,7 @@ class ProductionEngine:
             # CLOSE_RECENT (TxDOT): the newest window's price, blended in log
             # terms with the same item's price over all its history
             ok_w = abs(price - cr["window_price"]) <= 1e-9 * abs(price)
-            alls, va = set(cr.get("all_lets") or []), []
+            alls, va, wa = set(cr.get("all_lets") or []), [], []
             for k in cr.get("all_cells") or []:
                 key = (frozenset(k[0]), k[1], k[2])
                 for e in self.refs.entries(self.refs.members("tok", key)):
@@ -3445,8 +3544,16 @@ class ProductionEngine:
                         s_o = (tsz.get(key) or {}).get(e["key"])
                         if E._sm_class(s_t, s_o, sm_tol):
                             f_a *= (s_t / s_o) ** smn["k"]
+                    if bw:                      # agent band: the set centred on this quantity
+                        bwt = _bw_take(bw, key, e, q0)
+                        if bwt is None:
+                            continue
+                        if bwt[0]:
+                            f_a *= min(2.0, max(0.5, (q0 / e["quantity"]) ** bw["beta"]))
+                        wa.append(bwt[1])
                     va.append(e["median_unit"] * f_a)
-            p_all = statistics.median(va) if va else None
+            p_all = ((_bw_wmed(va, wa) if (bw and bw.get("mode") == "weight")
+                      else statistics.median(va)) if va else None)   # agent band
             ok_rc = ok_w and bool(p_all) and \
                 abs(p_all - cr["all_price"]) <= 1e-9 * abs(p_all)
             if p_all:
@@ -3479,7 +3586,9 @@ class ProductionEngine:
                 money(tp or 0), unit, n_let, "" if n_let == 1 else "s", what,
                 100 * (t.get("close_jmin") or 0), span or "?", to_year,
                 ("; from other quantity bands, each scaled by (this quantity / "
-                 "its quantity) ^ %.2f, within x0.5 to x2" % beta) if qadj else "",
+                 "its quantity) ^ %.2f, within x0.5 to x2" % beta) + (
+                    " (only the projects whose quantity is within x%g of the one "
+                    "nearest to this line's)" % obn["factor"] if obn else "") if qadj else _bw_text(bw),
                 money(tp or 0), unit, tail))
         rc_on = cr.get("w") is not None and bool(p_all)
         # with both blends (a thin city line under CITY_RECENT) the recent
@@ -3549,7 +3658,8 @@ class ProductionEngine:
                     warning=warning, note=note,
                     cell={"label": "%s, %d word set%s, %s" % (
                               what, len(cells), "" if len(cells) == 1 else "s",
-                              "other quantity bands" if qadj else
+                              ("quantities near this line's" if bw else
+                               "other quantity bands") if (qadj or bw) else
                               "this quantity band"),
                           "lettings": n_let,
                           "n_projects": _f(t.get("n_projects")),

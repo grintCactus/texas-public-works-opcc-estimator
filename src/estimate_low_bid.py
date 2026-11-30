@@ -606,12 +606,17 @@ RECORD_LINES = False       # per-letting line records (unit_line_accuracy.py)
 # a forward-fitted factor on each pricing tier's line prices (TierFactors).
 TIER_FACTORS_SETTINGS = {"level": "letting", "tiers": "all",
                          "markets": ("municipal",), "k": 2.0,
-                         "split": ("age", "semage"), "nest": True}
+                         "split": ("age", "semage"), "nest": True,
+                         "min_w_sub": 10.0}   # agent robust MINW10
 # agent tier2b (handoff/scratchpad/p50fix/agent_tier2b/REPORT.txt): S_AGEK2 since 2026-11-30 (local): the
 # factors of the word tiers (close / near / tok) and of the semantic tier split by the age of their
 # evidence (bid year - vintage year >= 2: "old", else "new"; "na" unknown), each sub-key nested under its tier.
 # Before: {"level": "letting", "tiers": "all", "markets": ("municipal",), "k": 5.0}
 TIER_FACTORS = dict(TIER_FACTORS_SETTINGS)   # ON since round 31 (TT_A, local)
+# AGENT ROBUST (handoff/scratchpad/p50fix/agent_robust/PREREGISTRATION.md): TIER_FACTORS["min_w_sub"] (absent = 0):
+# a nested sub-key gets a factor of its own only when its weight (lettings' worth, the unit of k) reaches it; a
+# thinner sub-key leaves its lines on their tier's factor (TierFactors.at, so the pass, the published file and the
+# as-of notes alike).
 # AGENT TIER2 / TIER2B (handoff/scratchpad/p50fix/agent_tier2/PREREGISTRATION.md, agent_tier2b/PREREGISTRATION.md):
 # finer tier keys, TIER_FACTORS["split"] (absent = round 31's tiers), ["nest"], ["k2"]; RECORD_LINES_X: report only,
 # the per-item tier attributes of each forward record ("lines_x"; needs RECORD_LINES and TIER_FACTORS)
@@ -644,6 +649,19 @@ CLOSE_RECENT = dict(CLOSE_RECENT_SETTINGS)   # ON since 2026-11-29 (TxDOT only, 
 # unit E1 0.4686 -> 0.4666; TxDOT identical.  None = off.
 CITY_RECENT_SETTINGS = {'wins': (12, 24, 36), 'min_n': 1, 'skip_bands': ('25000+',), 'w': 0.5, 'n': 'all', 'scope': 'muni'}
 CITY_RECENT = dict(CITY_RECENT_SETTINGS)   # ON since 2026-11-30 (agent cityrb, city only, local)
+# AGENT BAND (handoff/scratchpad/p50fix/agent_band/PREREGISTRATION.md): BAND_WINDOW, the same-item / similar-item
+# tiers' references centred on the line's own quantity q instead of its fixed quantity band (the owner, 2026-11-30:
+# a band hides references just across its edge that are closer in size).  None = production.  Else {"mode", "F",
+# "markets", "tags"}: "union" = the own band's lettings (unadjusted, as now) + the other bands' lettings within a
+# factor F of q (|ln(q / q_ref)| <= ln F), each with the other-band factor min(2, max(0.5, (q / q_ref) ** beta)),
+# only when the own band has cells; "window" = every band's lettings within a factor F (own band unadjusted, other
+# bands adjusted), none there = the band rule; "weight" = as window, each price weighted 1 - |ln(q / q_ref)| / ln F
+# in a weighted median.  The recent-price windows (CLOSE_RECENT, CITY_RECENT) run on the centred set.  "tags": the
+# tiers ("token_close" = CLOSE_FIRST, "token_near" = FALLBACK_CLOSE).  No fitted constant: nothing new for
+# AsOfSource or the published tables (the same observations, cut at D).
+BAND_WINDOW_SETTINGS = {"mode": 'weight', "F": 5.0, "markets": ('txdot',),
+                        "tags": ('token_close', 'token_near')}   # agent band WTD_TX
+BAND_WINDOW = dict(BAND_WINDOW_SETTINGS)   # ON since the install (agent band WTD_TX, local)
 SM_SIZE_FAMILIES = ("water_pipe", "sanitary_pipe", "storm_pipe", "encasement", "pipe_bursting", "box_culvert",
                     "water_service", "sewer_service", "valve_hydrant", "valve_assembly", "manhole",
                     "conc_pavement", "asphalt_pavement", "flex_base", "subgrade_stab")
@@ -667,6 +685,9 @@ SEMANTIC_SAME = dict(SEMANTIC_SAME_SETTINGS)   # ON since 2026-11-29 (owner's de
 # (default ("tok", "near")); "markets" (default municipal only).  Uses SEMANTIC_SAME's thin blend.
 SEM_ORDER_SETTINGS = {'close_thr': 0.8, 'close_tier': 'semc'}
 SEM_ORDER = dict(SEM_ORDER_SETTINGS)   # ON since 2026-11-30 (agent semorder A80c, on top of agent linetail A2, local)
+# AGENT ROBUST: SEM_ORDER["min_n"] (absent = None): the early step moves a line away from its loose word price only
+# when the semantic price rests on at least this many earlier lettings (n_projects); a thinner match keeps the
+# word price.
 # AGENT SEMTX (handoff/scratchpad/p50fix/agent_semtx/PREREGISTRATION.md): SEMANTIC_TXDOT, the semantic tier for
 # TxDOT lines too.  None = off (TxDOT lines never reach the tier); else a dict of overrides of SEMANTIC_SAME's
 # settings for TxDOT lines: "thr", "K", "n_thin", "k", "guard", "qadj"; "start": (market, N), the tier prices
@@ -684,6 +705,29 @@ SEMANTIC_TXDOT = dict(SEMANTIC_TXDOT_SETTINGS)   # ON since 2026-11-30 (agent se
 # goes unpriced because of LINETAIL).
 LINETAIL_SETTINGS = {"markets": ("municipal",), "sem_size_strict": True, "sem_material": True, "sem_balance": True}   # agent linetail A2_SEMID_BAL
 LINETAIL = dict(LINETAIL_SETTINGS)   # ON since the install (agent linetail, local)
+# AGENT TXSHARE (handoff/scratchpad/p50fix/agent_txshare/PREREGISTRATION.md, REPORT.txt): JOB_SHARE, TxDOT items
+# that follow the size of the job rather than their unit (PREPARING ROW per STA, BARRICADES, SIGNS AND TRAFFIC
+# HANDLING per MO), priced as a forward-fitted share of the schedule's other eligible lines (JobShare, inside
+# T1State).  An item (normalised description, unit) is a share item at D when >= sel_min TxDOT lettings before D
+# hold it and the variance of ln(its share of the bids' eligible amount) is below the within-quantity-band variance
+# of ln(its unit price) over them.  Its amount is s x S0 / (1 - sum s) (S0: the schedule's priced eligible lines
+# that are not share items, market level, before the discount); s = the median share of the earlier lettings in
+# the half-decade class of S0 ("classes"; edges in "edges", >= class_min lettings, else all sizes).  "blend": "ivw"
+# = ln p = w ln p_share + (1 - w) ln p_unit, w = v_u / (v_u + v_s); "cmp": V2's comparables transfer a share item
+# as each comparable's own share of its rest.  None = off.  B80 (production_b) turns it off.
+JOB_SHARE_SETTINGS = {'markets': ('txdot',), 'sel_min': 30, 'class_min': 20, 'edges': (1000000.0, 3000000.0, 10000000.0, 30000000.0), 'classes': True, 'blend': 'ivw', 'cmp': 'tiers'}
+JOB_SHARE = None   # OFF (batch-5 stack; dict(JOB_SHARE_SETTINGS) turns agent txshare's SHBL on)
+# AGENT TXTAIL (handoff/scratchpad/p50fix/agent_txtail/PREREGISTRATION.md): TxDOT line fixes.  None = production.
+# Options (each for TXTAIL["markets"] only, default ("txdot",)):
+#   ob_near F: a line the same-item / similar-item tiers price from OTHER quantity bands (price key
+#     *_other_band) takes only the earlier observations whose quantity lies within a factor F of the observation
+#     nearest to its own quantity (|ln(q / q_obs)| <= min + ln F); each is escalated and quantity-adjusted as
+#     before.  No fitted constant; nothing new for AsOfSource (it reads the same observations).
+#   top_qadj: a line in the open top quantity band (qty_shape.BAND_LABELS[-1], 25000+) priced by those tiers from
+#     the SAME band: each observation gets the other-band quantity factor min(2, max(0.5, (q / q_obs) ** beta)),
+#     beta = the comparables' within-item quantity slope (_close_beta), because that band has no upper bound.
+TXTAIL_SETTINGS = {"markets": ("txdot",), "ob_near": 3.0}   # agent txtail A1_OBN3
+TXTAIL = dict(TXTAIL_SETTINGS)   # ON since the install (agent txtail, TxDOT only, local)
 _LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
            ("dip", r"\b(?:dip|d\.i\.p|ductile\s*iron|di\s+(?:pipe|water|class|cl|awwa|c151|line|main)|c151)\b"),
            ("pvc", r"\b(?:pvc|c900|c905|sdr\s*\d+|dr\s*\d+)\b"),
@@ -733,6 +777,18 @@ FACE_VALUE_FIXED = True
 #   "alpha": the aim (0.30 = the nominal 30% under share).
 P70_RULE_SETTINGS = {"markets": ("municipal",), "mode": "window", "days": 730, "min_n": 100, "alpha": 0.30}
 P70_RULE = dict(P70_RULE_SETTINGS)   # ON (agent p70's W730, city only; local)
+
+# WIDTH_RULE (agent width, batch 5, local): the WIDTH of P80 / P70 by an ordered pre-bid class.  None = production
+# (one divisor per market).  On: a letting's divisor is production's (P80: B's guarded p_not_under, B80; P70: p30)
+# times exp(delta_c), c = the class of a signal known before the bid with edges from the market's earlier lettings
+# (terciles), delta_c = ln(class quantile / pooled quantile) of the same earlier records (P80: B's centred ratios at
+# B's level; P70: the model's own at 0.30), shrunk n_c / (n_c + K) and ORDERED (a weaker class never gets a narrower
+# bound: adjacent violators merged, pool-adjacent-violators).  Signals (the estimate's own numbers): D = |ln(CMP / the
+# line part the blend used)| (no comparables = the weakest class), NE = the effective number of priced lines, WS =
+# the share priced from loose or semantic tiers, Z = ln job size, DN = D tercile + NE tercile (five classes).
+# "p80" / "p70": {market: {"sig": ..., "src": "B" | "own"}} (src: whose ratios set the P80 offsets).
+WIDTH_RULE_SETTINGS = {'p80': {'txdot': {'sig': 'WS', 'src': 'B'}}, 'p70': {'txdot': {'sig': 'WS'}}, 'ncls': 3, 'K': 40.0, 'min_class': 10}
+WIDTH_RULE = dict(WIDTH_RULE_SETTINGS)   # ON (agent width; local)
 _ELIG_MEMO = {}
 
 
@@ -1421,6 +1477,137 @@ class MobRatio:
         return self.lets if D is None else self.lets[:bisect.bisect_left(self.lets, D)]
 
 
+class JobShare:
+    """Agent txshare (JOB_SHARE): TxDOT items that follow the size of the job.  From the price pool (every bid of
+    every letting with an availability date, as MobRatio), per letting and item i = (normalised description, unit)
+    of an eligible line (eligible_line, not owner-set):
+      s  the median over its bids (with an amount on i and a positive rest) of (amount on i / eligible amount),
+      x  the median over the same bids of the rest (eligible amount - amount on i): the size class,
+      u  per quantity band of i's lines, ln(the median unit price over its bids).
+    sel(i, D) -> (v_s, v_u) when i is a share item at D (>= sel_min lettings before D, var ln s < the pooled
+    within-band var of ln u over the lettings before D), else None; share(i, D, rest) -> its share at D
+    (the median s of the earlier lettings in rest's class with >= class_min of them, else of all), or None."""
+
+    def __init__(self, pool, avail, market="txdot", cfg=None):
+        cfg = dict(cfg or JOB_SHARE or JOB_SHARE_SETTINGS)
+        self.cfg = cfg
+        self.edges = tuple(cfg.get("edges") or ())
+        per = collections.defaultdict(
+            lambda: {"rows": [], "prices": collections.defaultdict(list)})
+        for mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr in pool:
+            if mk != market or q is None or q <= 0:
+                continue
+            d = per[pk]
+            k = (fam, un, sz, qty_shape.band_of(q), dn)
+            d["prices"][k].append(u)
+            d["rows"].append((b, k, q * u, u))
+        sh = collections.defaultdict(list)
+        uv = collections.defaultdict(list)
+        for pk, d in per.items():
+            D = avail.get(pk, NEVER)
+            if D == NEVER:
+                continue
+            ok = {k: (eligible_line(k[0], k[1], k[4])
+                      and not is_owner_fixed(ps, k[0], k[1], k[4]))
+                  for k, ps in d["prices"].items()}
+            E = collections.defaultdict(float)
+            A = collections.defaultdict(lambda: collections.defaultdict(float))
+            U = collections.defaultdict(list)
+            for b, k, a, u in d["rows"]:
+                if not ok[k]:
+                    continue
+                E[b] += a
+                it = (k[4], k[1])
+                A[it][b] += a
+                U[(it, k[3])].append(u)
+            for it, by in A.items():
+                ss, xs = [], []
+                for b, a in by.items():
+                    r = E[b] - a
+                    if a > 0 and r > 0:
+                        ss.append(a / E[b])
+                        xs.append(r)
+                if ss:
+                    sh[it].append((D, math.log(statistics.median(ss)),
+                                   statistics.median(xs)))
+            for (it, bd), us in U.items():
+                uv[it].append((D, bd, math.log(statistics.median(us))))
+        del per
+        self.items = {}
+        for it, v in sh.items():
+            if len(v) < cfg.get("sel_min", 30):
+                continue
+            v.sort(key=lambda t: t[0])
+            x0 = v[0][1]
+            c1, c2 = [0.0], [0.0]
+            for _, ls, _ in v:
+                c1.append(c1[-1] + (ls - x0))
+                c2.append(c2[-1] + (ls - x0) ** 2)
+            us = sorted(uv.get(it, ()), key=lambda t: t[0])
+            u0 = us[0][2] if us else 0.0
+            ub = {}                          # band -> (dates, cumulative sum, cumulative sum of squares)
+            for D_, bd, lu in us:
+                dd, b1, b2 = ub.setdefault(bd, ([], [0.0], [0.0]))
+                dd.append(D_)
+                b1.append(b1[-1] + (lu - u0))
+                b2.append(b2[-1] + (lu - u0) ** 2)
+            self.items[it] = {
+                "d": [t[0] for t in v], "ls": [t[1] for t in v],
+                "cls": [bisect.bisect_right(self.edges, t[2]) for t in v],
+                "c1": c1, "c2": c2, "ud": [t[0] for t in us], "ub": ub}
+        self.memo, self.memo_s = {}, {}
+
+    def sel(self, it, D=None):
+        h = self.items.get(it)
+        if h is None:
+            return None
+        ks = len(h["d"]) if D is None else bisect.bisect_left(h["d"], D)
+        if ks < self.cfg.get("sel_min", 30) or ks < 2:
+            return None
+        ku = len(h["ud"]) if D is None else bisect.bisect_left(h["ud"], D)
+        key = (it, ks, ku)
+        m = self.memo.get(key)
+        if m is None:
+            s1, s2 = h["c1"][ks], h["c2"][ks]
+            vs = max(0.0, (s2 - s1 * s1 / ks) / (ks - 1))
+            ss_u = df_u = 0.0
+            for dd, u1, u2 in h["ub"].values():
+                n_ = len(dd) if D is None else bisect.bisect_left(dd, D)
+                if n_ >= 2:
+                    ss_u += max(0.0, u2[n_] - u1[n_] ** 2 / n_)
+                    df_u += n_ - 1
+            vu = ss_u / df_u if df_u > 0 else None
+            m = self.memo[key] = ((vs, vu) if (vu is not None and vs < vu)
+                                  else None)
+        return m
+
+    def share(self, it, D=None, rest=None):
+        """{"share", "n", "n_used", "scope", "class", "v_s", "v_u", "w"} of a share item at D, else None."""
+        m = self.sel(it, D)
+        if m is None:
+            return None
+        h = self.items[it]
+        ks = len(h["d"]) if D is None else bisect.bisect_left(h["d"], D)
+        c = (bisect.bisect_right(self.edges, rest)
+             if (self.cfg.get("classes") and rest is not None) else -1)
+        key = (it, ks, c)
+        sv = self.memo_s.get(key)
+        if sv is None:
+            if c >= 0:
+                vc = [x for x, cc in zip(h["ls"][:ks], h["cls"][:ks]) if cc == c]
+                if len(vc) >= self.cfg.get("class_min", 20):
+                    sv = (math.exp(statistics.median(vc)), len(vc), "class")
+            if sv is None:
+                sv = (math.exp(statistics.median(h["ls"][:ks])), ks, "all")
+            self.memo_s[key] = sv
+        vs, vu = m
+        return {"share": sv[0], "n": ks, "n_used": sv[1], "scope": sv[2],
+                "class": c, "v_s": vs, "v_u": vu, "w": vu / (vu + vs)}
+
+    def lettings(self, D=None):
+        """Every letting date behind any item (the leak guards' view)."""
+        return sorted(d for h in self.items.values() for d in h["d"]
+                      if D is None or d < D)
 class MarketLevel:
     """P_L (MUNI_TXDOT_LEVEL): the municipal / TxDOT price level of pooled
     reference cells, from the rows that may train.
@@ -1534,6 +1721,8 @@ class T1State:
 
     def __init__(self, pool, avail):
         self.mob = MobRatio(pool, avail, "txdot")
+        # agent txshare: the job-share history (None while JOB_SHARE is off)
+        self.share = JobShare(pool, avail, "txdot") if JOB_SHARE else None
         self.cells = collections.defaultdict(lambda: ([], []))
         self.model = {}
         self.memo = {}
@@ -1659,9 +1848,18 @@ def production_b():
     g["LINETAIL"] = None                          # agent linetail
     old_crc = g["CITY_RECENT"]
     g["CITY_RECENT"] = None                       # agent cityrb
+    old_js = g["JOB_SHARE"]
+    g["JOB_SHARE"] = None                         # agent txshare
+    old_tt = g["TXTAIL"]
+    g["TXTAIL"] = None                            # agent txtail
+    old_wr = g["WIDTH_RULE"]
+    g["WIDTH_RULE"] = None                        # agent width
     try:
         yield
     finally:
+        g["WIDTH_RULE"] = old_wr
+        g["TXTAIL"] = old_tt
+        g["JOB_SHARE"] = old_js
         g["CITY_RECENT"] = old_crc
         g["LINETAIL"] = old_lt
         g["CLOSE_RECENT"] = old_rc
@@ -2463,6 +2661,94 @@ def _city_recent(tab, sel, D, qb0):
     return None
 
 
+def _bw_cfg(market, tag):
+    """BAND_WINDOW's settings for this market and tier (tag), else None."""
+    cf = BAND_WINDOW
+    if not cf:
+        return None
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal", "txdot")):
+        return None
+    if tag not in cf.get("tags", ("token_close", "token_near")):
+        return None
+    return cf
+
+
+def _bw_select(tab, cf, same, other, quantity, qb0, market):
+    """BAND_WINDOW (agent band): the same-item references centred on the line's quantity -> (sel, note), or None
+    (the band rule as now).  sel [(j, cell, obs)]: an observation kept from ANOTHER band carries the other-band
+    factor min(2, max(0.5, (q / q_ref) ** beta)) multiplied into its size-factor slot o[5] (so the price loop
+    applies it once); in mode "weight" o[6] is its weight 1 - |ln(q / q_ref)| / ln F."""
+    mode = cf.get("mode", "union")
+    F = float(cf.get("F", 5 ** 0.5))
+    if not quantity or quantity <= 0 or F <= 1.0:
+        return None
+    if mode == "union" and not same:
+        return None
+    lnF = math.log(F)
+    lim = lnF + 1e-12
+    beta = None
+    out, n_own, n_oth = [], 0, 0
+    if mode == "union":
+        out = list(same)                  # the own band: every observation, as now
+        n_own = sum(len(obs) for _, _, obs in same)
+        src = other
+    else:
+        src = list(same) + list(other)
+    for j, k, obs in src:
+        own = (k[2] == qb0)
+        ob = []
+        for o in obs:
+            q_ = o[3]
+            if q_ is None or q_ <= 0:
+                continue
+            dq = abs(math.log(quantity / q_))
+            if dq > lim:
+                continue
+            if mode == "weight":
+                w_ = 1.0 - dq / lnF
+                if w_ <= 1e-9:
+                    continue
+            if own and mode != "weight":
+                ob.append(o)
+                continue
+            f_ = o[5] if len(o) > 5 else 1.0
+            if not own:
+                if beta is None:
+                    beta = _close_beta(tab, market)
+                f_ *= min(2.0, max(0.5, (quantity / q_) ** beta))
+            ob.append(tuple(o[:5]) + (f_, w_) if mode == "weight" else tuple(o[:5]) + (f_,))
+        if ob:
+            out.append((j, k, ob))
+            if own:
+                n_own += len(ob)
+            else:
+                n_oth += len(ob)
+    if not n_oth and mode == "union":
+        return None                       # nothing across the edge within reach: exactly as now
+    if not out:
+        return None
+    return out, {"mode": mode, "F": F, "own_obs": n_own, "other_obs": n_oth, "beta": beta, "band": qb0}
+
+
+def _bw_median(vals, sel, note):
+    """BAND_WINDOW: the median of vals (built from sel's observations in order, skipping non-positive prices); in
+    mode "weight" the weighted median with the observations' weights o[6] (equal weights = statistics.median)."""
+    if note is None or note.get("mode") != "weight":
+        return statistics.median(vals)
+    ws = [(o[6] if len(o) > 6 else 1.0) for _, _, obs in sel for o in obs if o[2] and o[2] > 0]
+    assert len(ws) == len(vals), (len(ws), len(vals))
+    pr = sorted(zip(vals, ws))
+    W = math.fsum(ws)
+    acc, half, eps = 0.0, W / 2.0, 1e-12 * W
+    for i, (v, w) in enumerate(pr):
+        acc += w
+        if acc >= half - eps:
+            if abs(acc - half) <= eps and i + 1 < len(pr):
+                return (v + pr[i + 1][0]) / 2.0
+            return v
+    return pr[-1][0]
+
+
 def _close_beta(tab, market):
     """Rounds 22-24: the comparables' within-item quantity slope for a market."""
     pools = getattr(tab, "comparables", None) or {}
@@ -2514,6 +2800,19 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
         sel, qadj = other, True
     if not sel:
         return None
+    tt_ob = None
+    if qadj and _tt_cfg(market, "ob_near"):       # agent txtail: the nearest quantities
+        sel, nk_, na_ = _tt_ob_near(sel, quantity, float(TXTAIL["ob_near"]))
+        tt_ob = {"factor": float(TXTAIL["ob_near"]), "kept": nk_, "of": na_}
+        if not sel:
+            return None
+    bw_note = None
+    bw_cf = _bw_cfg(market, tag) if BAND_WINDOW else None
+    if bw_cf is not None:                       # agent band: BAND_WINDOW
+        bw_ = _bw_select(tab, bw_cf, same, other, quantity, qb0, market)
+        if bw_ is not None:
+            sel, bw_note = bw_
+            qadj = False                        # each other-band observation carries its own factor (o[5])
     rcn = None
     rc_all = sel
     if CLOSE_RECENT and not qadj and tag == "token_close":     # agent txdot: CLOSE_RECENT
@@ -2532,6 +2831,10 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
         if rcn is not None:
             sel, crc = rcn[0], CITY_RECENT
     beta = _close_beta(tab, market) if qadj else 0.0
+    tt_top = (not qadj and qb0 == qty_shape.BAND_LABELS[-1]
+              and _tt_cfg(market, "top_qadj") is not None)   # agent txtail: the open top band
+    if tt_top:
+        beta = _close_beta(tab, market)
     vals, ys, lets = [], [], set()
     jm = min(j for j, _, _ in sel)
     for j, k, obs in sel:
@@ -2543,7 +2846,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
             f = (esc or {}).get("factor") or 1.0
             if len(o_) > 5:                     # agent size: the size factor
                 f *= o_[5]
-            if qadj and q and q > 0 and quantity and quantity > 0:
+            if (qadj or tt_top) and q and q > 0 and quantity and quantity > 0:
                 f *= min(2.0, max(0.5, (quantity / q) ** beta))
             vals.append(pr * f)
             lets.add(pk)
@@ -2552,7 +2855,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
     if not vals:
         return None
     n = len(lets)
-    p_med = statistics.median(vals)
+    p_med = _bw_median(vals, sel, bw_note)       # agent band: statistics.median unless "weight"
     p_blend = None
     rc_cf = crc if crc is not None else CLOSE_RECENT       # agent cityrb: a city line's own settings
     if rcn is not None and rc_cf.get("w") is not None:   # agent txdot: with all history
@@ -2569,7 +2872,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
                 va.append(pr_ * f_)
         if va:
             w_ = float(rc_cf["w"])
-            p_all = statistics.median(va)
+            p_all = _bw_median(va, rc_all, bw_note)   # agent band: statistics.median unless "weight"
             p_blend = {"window_price": p_med, "all_price": p_all, "w": w_,
                        # the page reproduces the all-history price from these
                        "all_cells": [[sorted(k_[0]), k_[1], k_[2]]
@@ -2583,27 +2886,35 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
         cf_sm = {"size_match": sm_note}
     else:
         cf_sm = {}
+    if tt_ob is not None:                       # agent txtail
+        cf_sm["ob_near"] = tt_ob
+    if tt_top:                                  # agent txtail: the open top band
+        cf_sm["top_qadj"] = True
+    if bw_note is not None:                     # agent band: BAND_WINDOW
+        cf_sm["band_window"] = bw_note
     if rcn is not None:                         # agent txdot: CLOSE_RECENT
         cf_sm["close_recent"] = {"months": rcn[1], "lettings": rcn[2]}
         if crc is not None:                     # agent cityrb: the city's rule
             cf_sm["close_recent"].update(rule="city", scope=crc.get("scope"))
         if p_blend is not None:
             cf_sm["close_recent"].update(p_blend)
-    return {"out": dict({"price_key": (tag + "_other_band" if qadj else tag),
+    return {"out": dict({"price_key": (tag + "_other_band" if (qadj or (bw_note is not None and not bw_note["own_obs"])) else tag),
                     "price": p_med, "n_projects": n,
                     "usable": ("yes" if n >= 5 else "thin" if n >= 3
                                else "no"),
                     "token_match_jaccard": round(jm, 4),
                     "token_candidates": len(sel), "qty_band": qb0,
                     "vintage_year": (sum(ys) / len(ys)) if ys else None,
-                    "close_jmin": jmin, "close_beta": beta if qadj else None,
+                    "close_jmin": jmin, "close_beta": beta if (qadj or tt_top) else None,
                     "close_cells": [[sorted(k[0]), k[1], k[2]]
                                     for _, k, _ in sel],
                     "close_lets": sorted(lets)}, **cf_sm),
             "why": (label + " (Jaccard >= %.2f): %d earlier letting(s)%s, "
                     "each escalated from its own year"
                     % (jmin, n, " in other quantity bands, quantity-adjusted"
-                       if qadj else ""))}
+                       if qadj else ""))
+                   + ("; references centred on the quantity (%s, within x%.2f): %d of this band, %d of other bands (quantity-adjusted)" % (bw_note["mode"], bw_note["F"], bw_note["own_obs"], bw_note["other_obs"])
+                      if bw_note is not None else "")}
 
 
 _SEM = {}
@@ -2659,6 +2970,36 @@ def _sem_ok(a, b, numbers=False):
     if numbers and a[4] and b[4] and not (a[4] & b[4]):
         return False
     return True
+
+
+def _tt_cfg(market, opt):
+    """TXTAIL's settings when option opt is on for this market, else None."""
+    cf = TXTAIL
+    if not cf or not cf.get(opt):
+        return None
+    if (market or "").strip().lower() not in cf.get("markets", ("txdot",)):
+        return None
+    return cf
+
+
+def _tt_ob_near(sel, quantity, fac):
+    """TXTAIL ob_near: sel [(j, cell, obs)] of the other quantity bands -> (the cells with only the observations
+    whose quantity lies within a factor fac of the observation nearest to the line's quantity, kept, of)."""
+    nall = sum(len(obs) for _, _, obs in sel)
+    if not quantity or quantity <= 0:
+        return sel, nall, nall
+    ds = [abs(math.log(quantity / o[3])) for _, _, obs in sel for o in obs
+          if o[3] is not None and o[3] > 0]
+    if not ds:
+        return sel, nall, nall
+    lim = min(ds) + math.log(fac) + 1e-12
+    out = []
+    for j, k, obs in sel:
+        ob = [o for o in obs if o[3] is not None and o[3] > 0
+              and abs(math.log(quantity / o[3])) <= lim]
+        if ob:
+            out.append((j, k, ob))
+    return out, sum(len(obs) for _, _, obs in out), nall
 
 
 def _lt_cfg(market, opt):
@@ -2909,6 +3250,9 @@ def _sem_order_close(tab, family, unit, quantity, size_bucket, to_year, market, 
     sm = _semantic_same(tab, description, unit, quantity, to_year, market)
     if sm is None or sm.get("lt_refused"):
         return None
+    mn_ = cfg.get("min_n")                           # agent robust: the early step needs non-thin evidence
+    if mn_ and (sm["out"].get("n_projects") or 0) < mn_:
+        return None                                  # a thin match keeps the loose word price
     sm["out"]["price_key"] = "semantic_close"
     _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year, market, description, size_in)
     sm["why"] = "very close " + sm["why"] + "; tried before the loose word match"
@@ -3671,6 +4015,73 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 if t.get("price") and q > 0:
                     total += t["price"] * q
 
+    # AGENT TXSHARE (JOB_SHARE, TxDOT): a share item's lines priced as its share of the schedule's other eligible
+    # lines: S0 = the priced eligible lines that are not share items (market level, before the discount), each
+    # share item present gets s_i (JobShare at D_t1, the class of S0), T = S0 / (1 - sum s_i), its amount
+    # s_i x T spread over its lines by quantity ("blend": "ivw" -- blended with the tiers' unit price).
+    js_ = (getattr(t1, "share", None)
+           if (t1 is not None and JOB_SHARE and market in JOB_SHARE.get("markets", ()))
+           else None)
+    if js_ is not None:
+        grp_ = collections.OrderedDict()
+        rest_ = []
+        for i, (it, t) in enumerate(zip(items, trace)):
+            if t.get("fixed_amount") or t.get("uncovered") or t.get("lump_sum_user"):
+                continue
+            q_ = _f(it.get("quantity"), 0.0) or 0.0
+            if q_ <= 0:
+                continue
+            dn_ = (it.get("desc_norm") if it.get("desc_norm") is not None
+                   else (it.get("description") or "")).strip()
+            k_ = (dn_, it.get("unit") or "")
+            if js_.sel(k_, D_t1) is not None:
+                grp_.setdefault(k_, []).append((i, q_))
+            elif t.get("price"):
+                rest_.append(t["price"] * q_)
+        S0_ = sum(rest_)
+        if grp_ and S0_ > 0:
+            inf_ = {k: js_.share(k, D_t1, S0_) for k in grp_}
+            inf_ = {k: v for k, v in inf_.items() if v}
+            ssum_ = sum(v["share"] for v in inf_.values())
+            if inf_ and ssum_ < 0.5:
+                T_ = S0_ / (1.0 - ssum_)
+                bl_ = JOB_SHARE.get("blend") == "ivw"
+                for k, v in inf_.items():
+                    Q_ = sum(q for _, q in grp_[k])
+                    p_sh = v["share"] * T_ / Q_
+                    for i, q_ in grp_[k]:
+                        t = trace[i]
+                        p0 = t.get("price")
+                        pn = (math.exp(v["w"] * math.log(p_sh) + (1.0 - v["w"]) * math.log(p0))
+                              if (bl_ and p0) else p_sh)
+                        if not p0:
+                            priced += 1
+                            unpriced -= 1
+                        t["price_before_share"] = p0
+                        t["price"] = pn
+                        t["price_key"] = "job_share_blend" if (bl_ and p0) else "job_share"
+                        t["usable"] = "yes"
+                        t["job_share"] = {"item": list(k), "share": v["share"], "base": S0_,
+                                          "total": T_, "n": v["n"], "n_used": v["n_used"],
+                                          "scope": v["scope"], "class": v["class"],
+                                          "w": v["w"] if (bl_ and p0) else 1.0,
+                                          "unit_price_share": p_sh, "unit_price_tiers": p0}
+                        t.setdefault("why", []).append(
+                            "job share (TxDOT): %.2f%% of the job (%s lettings%s before %s); the other "
+                            "eligible lines %.2f, the job %.2f -> %.2f over %g %s%s"
+                            % (100 * v["share"], v["n_used"],
+                               (" in its size class" if v["scope"] == "class" else ""), D_t1,
+                               S0_, T_, v["share"] * T_, Q_, it_unit_(items[i]),
+                               ("; blended with the tiers' %.2f/unit at weight %.2f" % (p0, v["w"]))
+                               if (bl_ and p0) else ""))
+                total = 0.0
+                for it, t in zip(items, trace):
+                    if t.get("fixed_amount"):
+                        continue
+                    q_ = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+                    if t.get("price") and q_ > 0:
+                        total += t["price"] * q_
+
     tf_cfg = TIER_FACTORS if (TIER_FACTORS and market in
                               TIER_FACTORS.get("markets", ())) else None
     tf_scale = None
@@ -3908,7 +4319,11 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         # level its not-under guard chose (never above the 20th percentile);
         # an older file has only p20.  How close it stays is the calibration's
         # spread, reported beside it, not hidden in it.
+        wd_ = (_width_live(c, market, items, trace, out)
+               if WIDTH_RULE else {})         # WIDTH_RULE (agent width)
         p20 = _f(c.get("p_not_under")) or _f(c.get("p20"))
+        if p20 and wd_.get("p80") is not None:
+            p20 *= math.exp(wd_["p80"])
         if c.get("quantiles_basis") == "centred" and p20 and p20 > 0:
             out["p80_multiplier"] = 1.0 / p20
             out["expected_low_p80"] = mod_ / p20 + fv_
@@ -3918,6 +4333,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         # P70 uses the empirical p30, never a blend of P50/P80 amounts.
         # The nominal 30% under target does not use the P80 guard.
         p30 = _f(c.get("p30"))
+        if p30 and wd_.get("p70") is not None:
+            p30 *= math.exp(wd_["p70"])
         if (c.get("quantiles_basis") == "centred" and p30
                 and math.isfinite(p30) and p30 > 0):
             out["p70_multiplier"] = 1.0 / p30
@@ -4087,13 +4504,27 @@ def sm_desc_sizes(pairs):
             comparables.DESC_SIZE.pop(dsc_, None)
 
 
+def it_unit_(it):
+    """agent txshare: a line's unit for the trace's words."""
+    return it.get("unit") or "units"
+
+
+def _js_cmp_price(t):
+    """agent txshare: the price V2's comparables price reads for a line -- its own price, or, with JOB_SHARE's
+    "cmp": "tiers" (addendum 1), a share-priced line's price before the share (the comparables price then sees
+    the schedule exactly as without JOB_SHARE)."""
+    if JOB_SHARE and JOB_SHARE.get("cmp") == "tiers" and "price_before_share" in t:
+        return t["price_before_share"]
+    return t.get("price")
+
+
 def _cmp_call(tab, items, trace, n_unc, n_bidders, market, to_year, d,
               target):
     """V2's comparables price for estimate(): the uncovered lines stay out,
     and (NO_PRICE_OUT) so do the lines the line pricing could not price."""
     if n_unc or NO_PRICE_OUT:  # coverage: the uncovered lines stay out of V2
         keep = [i for i, t in enumerate(trace) if not t.get("uncovered")
-                and (not NO_PRICE_OUT or t.get("price")
+                and (not NO_PRICE_OUT or _js_cmp_price(t)
                      or t.get("fixed_amount"))]
         return _comparables_price(tab, [items[i] for i in keep],
                                   [trace[i] for i in keep], n_bidders, market,
@@ -4133,8 +4564,10 @@ def _comparables_price(tab, items, trace, n_bidders, market, to_year, d,
         if ki is None:
             ki = kidx[k] = len(keys)
             keys.append(k)
-        lines.append({"ki": ki, "q": q, "p": t.get("price"),
+        lines.append({"ki": ki, "q": q, "p": _js_cmp_price(t),
                       "fx": t.get("fixed_amount") or 0.0})
+        if JOB_SHARE and JOB_SHARE.get("cmp") is True and t.get("job_share"):
+            lines[-1]["sh"] = tuple(t["job_share"]["item"])   # agent txshare (SHCM)
     rec = {"key": tgt.get("key"), "date": D, "year": to_year or "",
            "n_bidders": n_bidders, "f": d["f"], "lines": lines}
     t1 = getattr(tab, "t1", None) if (TXDOT_C4D1 and market == "txdot") \
@@ -5192,8 +5625,11 @@ class TierFactors:
         mt = {p_: (St[p_] + k * m) / (Wt[p_] + k) for p_ in Wt}
         out = {p_: mt[p_] - m for p_ in mt}
         if nest:
+            mws_ = cfg_.get("min_w_sub") or 0.0     # agent robust: a sub-key needs this much evidence of its own
             for g in st[0]:
                 if "|" in g:
+                    if st[0][g] < mws_:
+                        continue                   # too little evidence: its lines take their tier's factor
                     p_ = g.split("|", 1)[0]
                     out[g] = (st[1][g] + k2 * mt[p_]) / (st[0][g] + k2) - m
         return out
@@ -5655,6 +6091,262 @@ def _p70_next(trip):
     return (_dt.date.fromisoformat(trip[-1][0][:10]) + _dt.timedelta(days=1)).isoformat()
 
 
+# ---------------------------------------------------------------- WIDTH_RULE (agent width)
+_WIDTH_RISK = {"D": 1, "WS": 1, "NE": -1, "Z": -1}     # +1: a larger value is weaker evidence
+
+
+def _width_signals(lines, cmp_, n_comps, bid_part):
+    """WIDTH_RULE: a letting's pre-bid signals from its line records ([family, unit, size, band, description,
+    quantity, ours (market level, before the discount), ..., price key, uncovered, priced], _line_records' layout)
+    and its comparables: no actual and no bid amount is read."""
+    a = [(z[6], z[10] or "") for z in lines or () if z[12] and not z[11] and z[6] and z[6] > 0]
+    tot = sum(x for x, _ in a)
+    d_ = (2.0 * abs(math.log(cmp_ / bid_part))
+          if (n_comps and cmp_ and cmp_ > 0 and bid_part and bid_part > 0) else None)
+    return {"D": d_,
+            "NE": (tot * tot / sum(x * x for x, _ in a)) if tot > 0 else None,
+            "WS": (sum(x for x, k in a if not k.startswith("token_close")) / tot) if tot > 0 else None,
+            "Z": math.log(tot) if tot > 0 else None}
+
+
+def _width_edges(vals, ncls):
+    v = sorted(x for x in vals if x is not None)
+    if len(v) < ncls:
+        return None
+    return [v[int(k * (len(v) - 1) / ncls)] for k in range(1, ncls)]
+
+
+def _width_cls1(sig, x, edges, ncls):
+    """class 0 = the strongest evidence ... ncls - 1 = the weakest; a missing value (D without comparables) is
+    the weakest"""
+    if x is None:
+        return ncls - 1
+    above = sum(1 for t in edges if x > t)
+    return above if _WIDTH_RISK[sig] > 0 else ncls - 1 - above
+
+
+def _width_classer(sig, prior_sigs, ncls):
+    """(edges, class function of a signal dict) from the earlier lettings' signal dicts; edges None -> no class"""
+    if sig == "DN":
+        e_d, e_n = _width_edges([s["D"] for s in prior_sigs], 3), _width_edges([s["NE"] for s in prior_sigs], 3)
+        if e_d is None or e_n is None:
+            return None, None
+        return ({"D": e_d, "NE": e_n},
+                lambda s: _width_cls1("D", s["D"], e_d, 3) + _width_cls1("NE", s["NE"], e_n, 3))
+    e_ = _width_edges([s[sig] for s in prior_sigs], ncls)
+    if e_ is None:
+        return None, None
+    return {sig: e_}, (lambda s: _width_cls1(sig, s[sig], e_, ncls))
+
+
+def _width_classer_from(edges, sig, ncls):
+    """the class function of published edges (a NEW schedule)"""
+    if sig == "DN":
+        return lambda s: (_width_cls1("D", s["D"], edges["D"], 3) + _width_cls1("NE", s["NE"], edges["NE"], 3))
+    return lambda s: _width_cls1(sig, s[sig], edges[sig], ncls)
+
+
+def _width_offsets(cls, ncls, ratios, sigs, level, K, min_class):
+    """{class: delta}: ln(the class's level-quantile / the pooled one) of `ratios` (sigs: each ratio's signal dict,
+    None = pooled only), shrunk n / (n + K), < min_class records -> 0, ordered (pool-adjacent-violators: a weaker
+    class never gets a larger delta, i.e. a narrower bound)."""
+    srt = sorted(ratios)
+    q_all = srt[int(level * (len(srt) - 1))]
+    members = [[] for _ in range(ncls)]
+    for v, s in zip(ratios, sigs):
+        if s is not None:
+            members[cls(s)].append(v)
+
+    def val(block):
+        vs = sorted(v for c in block for v in members[c])
+        n = len(vs)
+        if n < min_class:
+            return 0.0
+        return math.log(vs[int(level * (n - 1))] / q_all) * n / (n + K)
+    blocks = [[c] for c in range(ncls)]
+    vals = [val(b) for b in blocks]
+    changed = True
+    while changed:
+        changed = False
+        for x in range(len(blocks) - 1):
+            if vals[x] < vals[x + 1] - 1e-15:
+                blocks[x:x + 2] = [blocks[x] + blocks[x + 1]]
+                vals[x:x + 2] = [val(blocks[x])]
+                changed = True
+                break
+    out = {}
+    for b, v in zip(blocks, vals):
+        for c in b:
+            out[c] = v
+    return out
+
+
+def _width_ncls(sig):
+    return 5 if sig == "DN" else int((WIDTH_RULE or WIDTH_RULE_SETTINGS).get("ncls", 3))
+
+
+def _width_live_signals(items, trace, out):
+    """WIDTH_RULE, a NEW schedule: the signals of _width_signals from estimate()'s own trace -- its priced, covered,
+    non-owner-set lines out of the lump-sum scope, one line per schedule key (family, unit, size, quantity band,
+    description) as the back-test's line records, and its comparables."""
+    agg = collections.OrderedDict()
+    for it, t in zip(items, trace):
+        if t.get("uncovered") or t.get("fixed_amount") or not t.get("price"):
+            continue
+        fam, un = it.get("family"), it.get("unit")
+        dn = it.get("description") or ""
+        if scope_lump_sum(fam, un, dn):
+            continue
+        q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+        if q <= 0:
+            continue
+        k = (fam, un, it.get("size_bucket"), qty_shape.band_of(_f(it.get("quantity"), 0.0) or 0.0), dn)
+        a = agg.setdefault(k, [0.0, collections.Counter()])
+        a[0] += t["price"] * q
+        a[1][t.get("price_key") or ""] += 1
+    lines = [[None] * 6 + [v[0], None, None, None, v[1].most_common(1)[0][0], False, True] for v in agg.values()]
+    cm = out.get("comparables") or {}
+    return _width_signals(lines, cm.get("cmp"), cm.get("n_comps"), out.get("bid_part"))
+
+
+def _width_published(mk, recs, b_recs, lvl80):
+    """WIDTH_RULE: a market's published edges and offsets (calibrate_forward(write=True); a NEW schedule reads
+    them): recs = the market's scored lettings (date, part, owner-set, actual, key, signals) in date order, b_recs
+    production B's records of the market, lvl80 B's final guard level.  Returns the JSON string of the row's
+    `width_rule` column ("" when the market has no rule)."""
+    import json as _json
+    W = WIDTH_RULE
+    out = {}
+    if not recs:
+        return ""
+    lc = _centre([(c, fx, w) for _, c, fx, w, _, _ in recs])
+    own = [(c * lc + fx) / w for _, c, fx, w, _, _ in recs]
+    sig_by = {k: s for _, _, _, _, k, s in recs}
+    for lvl_name in ("p80", "p70"):
+        cfg = (W.get(lvl_name) or {}).get(mk)
+        if not cfg:
+            continue
+        sig, ncls = cfg["sig"], _width_ncls(cfg["sig"])
+        edges, cls = _width_classer(sig, [s for *_, s in recs], ncls)
+        if edges is None:
+            continue
+        if lvl_name == "p70":
+            dl = _width_offsets(cls, ncls, own, [s for *_, s in recs], 0.30, W["K"], W["min_class"])
+        elif cfg.get("src", "B") == "B" and b_recs:
+            bt = sorted((r["date"], r["bid_part"], r["owner_fixed"], r["actual_low"], r["project_key"])
+                        for r in b_recs)
+            lcb = _centre([(c, fx, w) for _, c, fx, w, _ in bt])
+            dl = _width_offsets(cls, ncls, [(c * lcb + fx) / w for _, c, fx, w, _ in bt],
+                                [sig_by.get(k) for *_, k in bt], lvl80, W["K"], W["min_class"])
+        else:
+            dl = _width_offsets(cls, ncls, own, [s for *_, s in recs], lvl80, W["K"], W["min_class"])
+        out[lvl_name] = {"sig": sig, "ncls": ncls, "edges": edges,
+                         "delta": [round(dl[c], 9) for c in range(ncls)]}
+    return _json.dumps(out, sort_keys=True) if out else ""
+
+
+def _width_columns(js):
+    """WIDTH_RULE: the published row's numeric mirror of its `width_rule` JSON -- every fitted number as its own
+    column (width_p80_d0..d4 the class offsets, width_p80_e0..e3 the edges; the same for p70; "" where unused), so
+    train_test_guard's cell-by-cell check of estimator_calibration.csv sees them.  The same columns on every row."""
+    import json as _json
+    pub = _json.loads(js) if js else {}
+    out = {}
+    for lvl_name in ("p80", "p70"):
+        pb = pub.get(lvl_name) or {}
+        dl = pb.get("delta") or []
+        ed = [x for k in sorted(pb.get("edges") or {}) for x in pb["edges"][k]]
+        for c in range(5):
+            out["width_%s_d%d" % (lvl_name, c)] = dl[c] if c < len(dl) else ""
+        for c in range(4):
+            out["width_%s_e%d" % (lvl_name, c)] = ed[c] if c < len(ed) else ""
+    return out
+
+
+def _width_at(market, D, trip, i, lc, rs, bc, bp_, sig_w):
+    """WIDTH_RULE, forward_scores at a letting date D of `market`: {level: (class function, {class: delta})} from
+    the market's earlier lettings trip[:i] (own centring lc, rs their sorted centred ratios) and production B's
+    records before D (bc = B's (alpha, divisor, centring) at D; bp_ B's GuardPath)."""
+    W = WIDTH_RULE
+    res = {}
+    prior = trip[:i]
+    ps = [sig_w.get(t[4]) for t in prior]
+    if any(s_ is None for s_ in ps):
+        return res
+    own = None
+    for lvl_name in ("p80", "p70"):
+        cfg = (W.get(lvl_name) or {}).get(market)
+        if not cfg:
+            continue
+        sig = cfg["sig"]
+        ncls = _width_ncls(sig)
+        edges, cls = _width_classer(sig, ps, ncls)
+        if edges is None:
+            continue
+        if lvl_name == "p80" and cfg.get("src", "B") == "B":
+            if bp_ is None:
+                continue
+            bt = bp_.trip[:bisect.bisect_left(bp_.dates, D)]
+            dl = _width_offsets(cls, ncls, [(c * bc[2] + fx) / w for _, c, fx, w, _ in bt],
+                                [sig_w.get(t[4]) for t in bt], bc[0], W["K"], W["min_class"])
+        else:
+            if own is None:
+                own = [(c * lc + fx) / w for _, c, fx, w, _ in prior]
+            dl = _width_offsets(cls, ncls, own, ps, 0.30 if lvl_name == "p70" else bc[0], W["K"],
+                                W["min_class"])
+        res[lvl_name] = (cls, dl)
+    return res
+
+
+def _width_apply(rec, wr_, s_k, c, lc, fx, w, p, p70r, rs):
+    """WIDTH_RULE: one forward record's class divisors -- P80: B's divisor p x exp(delta), P70: production's p30
+    (P70_RULE's, else the pooled 30th percentile of rs) x exp(delta)."""
+    if s_k is None:
+        return
+    if "p80" in wr_:
+        k80 = wr_["p80"][0](s_k)
+        d80 = wr_["p80"][1].get(k80, 0.0)
+        q80 = p * math.exp(d80)
+        rec.update({"p80": ((c * lc / q80 + fx) / w if FACE_VALUE_FIXED else (c * lc + fx) / w / q80),
+                    "width80_class": k80, "width80_delta": d80, "width80_divisor": q80})
+    if "p70" in wr_:
+        base = p70r[0] if p70r is not None else rs[int(0.30 * (len(rs) - 1))]
+        k70 = wr_["p70"][0](s_k)
+        d70 = wr_["p70"][1].get(k70, 0.0)
+        q70 = base * math.exp(d70)
+        rec.update({"p70": (c * lc / q70 + fx) / w, "p70_divisor": q70,
+                    "p70_n": p70r[1] if p70r is not None else len(rs),
+                    "width70_class": k70, "width70_delta": d70})
+
+
+def _width_live(c, market, items, trace, out):
+    """WIDTH_RULE, estimate(): a schedule's class and its offsets {"p80": delta, "p70": delta} from the published
+    calibration row's `width_rule` (edges and offsets fitted by calibrate_forward(write=True) on every scored
+    letting); out["width"] says which class and why.  The as-of path reads the same published row (ft.calib)."""
+    import json as _json
+    raw = c.get("width_rule")
+    if not raw:
+        return {}
+    try:
+        pub = _json.loads(raw)
+    except ValueError:
+        return {}
+    s = _width_live_signals(items, trace, out)
+    res, info = {}, {}
+    for lvl_name in ("p80", "p70"):
+        cfg = (WIDTH_RULE.get(lvl_name) or {}).get(market)
+        pb = pub.get(lvl_name)
+        if not cfg or not pb or pb.get("sig") != cfg["sig"]:
+            continue
+        k = _width_classer_from(pb["edges"], pb["sig"], int(pb["ncls"]))(s)
+        res[lvl_name] = float(pb["delta"][k])
+        info[lvl_name] = {"signal": pb["sig"], "class": k, "of": int(pb["ncls"]),
+                          "factor": math.exp(-res[lvl_name])}
+    if info:
+        out["width"] = dict(info, signals={k_: v_ for k_, v_ in s.items()})
+    return res
+
+
 def calibrate_forward(write=True, per_letting=None, fitted=None):
     """The interval, measured as a NEW letting meets it: every letting priced
     by estimate() itself on ForwardTables at its own date (reference cells,
@@ -5784,6 +6476,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     todo.sort(key=lambda pk: (avail.get(pk, NEVER), pk))
     trips = collections.defaultdict(list)
     unc_mk, nc_mk = collections.Counter(), collections.Counter()  # coverage
+    wtrips = collections.defaultdict(list)       # WIDTH_RULE (agent width)
     ft_d, ft = None, None
     for pk in todo:
         D = avail.get(pk, NEVER)
@@ -5878,6 +6571,13 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                statistics.median(d["bt"].values()))
         trips[mk].append((D, bp, fixed, cv["actual_low"]))
         trips["all"].append((D, bp, fixed, cv["actual_low"]))
+        wsig_ = None
+        if WIDTH_RULE:                       # WIDTH_RULE (agent width): the pre-bid signals
+            cm_ = r.get("comparables") or {}
+            wsig_ = _width_signals(_line_records(d, sched, items, keys, r["trace"], unc,
+                                                 collections.defaultdict(lambda: True, ok)),
+                                   cm_.get("cmp"), cm_.get("n_comps"), bp)
+            wtrips[mk].append((D, bp, fixed, cv["actual_low"], pk, wsig_))
         if tfs is not None:
             # round 31: this letting's eligible priced lines, ln(median bid /
             # ours) by tier, weighted by their share of our amount (ours
@@ -5946,6 +6646,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                     rec["to_year_x"] = yr or None
                 rec["lines"] = _line_records(d, sched, items, keys,
                                              r["trace"], unc, ok)
+            if wsig_ is not None:            # WIDTH_RULE (agent width)
+                rec["width_sig"] = wsig_
             per_letting.append(rec)
 
     rows_out = []
@@ -6026,6 +6728,14 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                        "guard_gamma", "guard_scored", "guard_under_share"):
                 row[f_] = br[f_]
             row["p80_rule"] = "p80_from_b"
+    if WIDTH_RULE:                           # WIDTH_RULE (agent width): a NEW schedule's classes
+        for row in rows_out:
+            mk_ = row["market"]
+            row["width_rule"] = _width_published(
+                mk_, sorted(wtrips.get(mk_, []), key=lambda t: t[0]),
+                [r_ for r_ in (b_pl or []) if r_["market"] == mk_],
+                _f(row.get("not_under_level")) or GUARD_TARGET)
+            row.update(_width_columns(row["width_rule"]))
     if per_letting is not None:
         forward_scores(per_letting, b_records=b_pl)
     if write and t1 is not None:
@@ -6188,6 +6898,8 @@ def forward_scores(per_letting, guard=True, b_records=None):
                                GUARD_GAMMA.get(mk, GUARD_GAMMA["municipal"]),
                                guard)
                  for mk in {r["market"] for r in b_records}}
+    sig_w = ({r["project_key"]: r.get("width_sig") for r in per_letting}
+             if WIDTH_RULE else None)          # WIDTH_RULE (agent width)
     for market in sorted({r["market"] for r in per_letting}):
         by = {r["project_key"]: r for r in per_letting if r["market"] == market}
         trip = sorted((r["date"], r["bid_part"], r["owner_fixed"],
@@ -6216,6 +6928,8 @@ def forward_scores(per_letting, guard=True, b_records=None):
                 errs = []
                 p70r = (_p70_divisor(trip[:i], lc, D, P70_RULE)
                         if P70_RULE and market in P70_RULE["markets"] else None)
+                wr_ = (_width_at(market, D, trip, i, lc, rs, bc, bpath.get(market), sig_w)
+                       if (WIDTH_RULE and bc is not None) else {})   # WIDTH_RULE (agent width)
                 for d, c, fx, w, k in trip[i:j]:
                     p50 = (c * lc + fx) / w
                     p80_ = ((c * lc / p + fx) / w if FACE_VALUE_FIXED
@@ -6225,6 +6939,8 @@ def forward_scores(per_letting, guard=True, b_records=None):
                     if p70r is not None:        # P70_RULE: P70 / actual
                         by[k].update({"p70": (c * lc / p70r[0] + fx) / w,
                                       "p70_divisor": p70r[0], "p70_n": p70r[1]})
+                    if wr_:                     # WIDTH_RULE: the class divisors
+                        _width_apply(by[k], wr_, sig_w.get(k), c, lc, fx, w, p, p70r, rs)
                     if bc is not None:
                         by[k]["p80_from_b"] = True
                     got.append(by[k])
@@ -6637,6 +7353,38 @@ def _selftest():
         (round(1 / 1.3, 6), 4.0))
     chk("13b P70 window: a new schedule's date is the day after the last",
         _p70_next(pr13), "2024-12-02")
+
+    # 13c WIDTH_RULE (agent width): ordered, shrunk class offsets of a quantile; a schedule's pre-bid signals
+    c13c = (lambda s_: s_["X"])
+    r13c = [1.0, 1.1, 1.2, 1.3, 0.9, 1.0, 1.1, 1.2, 0.5, 0.7, 0.9, 1.1]
+    s13c = [{"X": 0}] * 4 + [{"X": 1}] * 4 + [{"X": 2}] * 4
+    chk("13c width offsets by class (median, no shrinkage)",
+        tuple(round(v_, 6) for v_ in _width_offsets(c13c, 3, r13c, s13c, 0.5, 0.0, 1).values()),
+        (round(math.log(1.1), 6), 0.0, round(math.log(0.7), 6)))
+    chk("13c width offsets: a weaker class never narrower (merged)",
+        tuple(round(v_, 6) for v_ in _width_offsets(c13c, 3, r13c[4:8] + r13c[:4] + r13c[8:], s13c, 0.5, 0.0,
+                                                     1).values()),
+        (round(math.log(1.1), 6), round(math.log(1.1), 6), round(math.log(0.7), 6)))
+    chk("13c width offsets: shrunk n / (n + K)",
+        round(_width_offsets(c13c, 3, r13c, s13c, 0.5, 4.0, 1)[0], 6), round(0.5 * math.log(1.1), 6))
+    chk("13c width offsets: thin classes stay pooled",
+        tuple(_width_offsets(c13c, 3, r13c, s13c, 0.5, 0.0, 5).values()), (0.0, 0.0, 0.0))
+    l13c = [[None] * 6 + [a_, None, None, None, k_, u_, True] for a_, k_, u_ in (
+        (600.0, "token_close", False), (300.0, "semantic_same", False), (100.0, "token_jaccard", False),
+        (50.0, "token_close_other_band", True))]
+    s13 = _width_signals(l13c, 121.0, 5, 110.0)
+    chk("13c width signals: D, NE, WS, Z",
+        (round(s13["D"], 6), round(s13["NE"], 6), round(s13["WS"], 6), round(s13["Z"], 6)),
+        (round(2 * math.log(1.1), 6), round(1e6 / 460000.0, 6), 0.4, round(math.log(1000.0), 6)))
+    chk("13c width signals: no comparables, no D", _width_signals(l13c, 121.0, 0, 110.0)["D"], None)
+    chk("13c width classes: terciles, D without comparables the weakest",
+        [_width_cls1("D", x_, [0.1, 0.2], 3) for x_ in (0.05, 0.1, 0.15, 0.3, None)], [0, 0, 1, 2, 2])
+    m13c = _width_columns('{"p80": {"sig": "WS", "ncls": 3, "edges": {"WS": [0.0, 0.5]}, "delta": [0.1, 0.0, -0.2]}}')
+    chk("13c width: the published constants as numeric columns",
+        (m13c["width_p80_d0"], m13c["width_p80_d2"], m13c["width_p80_d3"], m13c["width_p80_e1"], m13c["width_p70_d0"],
+         len(m13c), len(_width_columns(""))), (0.1, -0.2, "", 0.5, "", 18, 18))
+    chk("13c width classes: few lines the weakest",
+        [_width_cls1("NE", x_, [3.0, 6.0], 3) for x_ in (2.0, 3.0, 4.0, 9.0)], [2, 2, 1, 0])
 
     # 14 a year past the index's last row is carried flat -- never priced
     #    at its vintage with the escalation silently dropped -- and said so
@@ -7756,11 +8504,16 @@ def _selftest():
     tf40b = TierFactors()
     tf40b.note("2024-01-01", "municipal", [("sem|old", 1.0, -1.0), ("sem|new", 1.0, 1.0)])
     tf40b.note("2024-01-01", "municipal", [("close|new", 2.0, 0.5)])
-    g40b = tf40b.at("2024-02-01", "municipal", 0.0, True, 0.0)
+    _tf40m = globals()["TIER_FACTORS"]            # agent robust: the nesting itself, without a minimum
+    globals()["TIER_FACTORS"] = dict(_tf40m or {}, min_w_sub=None)
+    try:
+        g40b = tf40b.at("2024-02-01", "municipal", 0.0, True, 0.0)
+        g40c = TierFactors.at_notes(tf40b.log).at("2024-02-01", "municipal", 0.0, True, 0.0)
+    finally:
+        globals()["TIER_FACTORS"] = _tf40m
     chk("40b tier factors: nested sub-keys and their tier's entry",
         (round(g40b["sem|old"], 6), round(g40b["sem|new"], 6), round(g40b["sem"], 6),
          round(g40b["close"], 6)), (-1.25, 0.75, -0.25, 0.25))
-    g40c = TierFactors.at_notes(tf40b.log).at("2024-02-01", "municipal", 0.0, True, 0.0)
     _tf40 = globals()["TIER_FACTORS"]
     globals()["TIER_FACTORS"] = dict(_tf40 or {}, split=None)
     try:
@@ -7808,6 +8561,23 @@ def _selftest():
         (tuple((SEM_ORDER or {}).get("markets", ("municipal",))), (SEM_ORDER or {}).get("close_thr"),
          tier_of("semantic_same"), tier_of("token_jaccard")),
         (("municipal",), 0.8, "sem", "tok"))
+
+    # 41c. agent robust: a nested sub-key below TIER_FACTORS["min_w_sub"] takes its tier's factor;
+    #      SEM_ORDER["min_n"] as installed
+    tf41c = TierFactors()
+    tf41c.note("2024-01-01", "municipal", [("sem|old", 1.0, -1.0), ("sem|new", 3.0, 1.0)])
+    _tf41 = globals()["TIER_FACTORS"]
+    globals()["TIER_FACTORS"] = dict(_tf41 or {}, min_w_sub=2.0)
+    try:
+        g41c = tf41c.at("2024-02-01", "municipal", 0.0, True, 0.0)
+        g41d = TierFactors.at_notes(tf41c.log).at("2024-02-01", "municipal", 0.0, True, 0.0)
+    finally:
+        globals()["TIER_FACTORS"] = _tf41
+    chk("41c robust: a thin sub-key takes its tier's factor (pass and as-of notes)",
+        (sorted(g41c), round(g41c["sem|new"], 6), round(g41c["sem"], 6), g41d == g41c),
+        (["sem", "sem|new"], 0.5, 0.0, True))
+    chk("41c robust: the installed minimums",
+        ((TIER_FACTORS or {}).get("min_w_sub"), (SEM_ORDER or {}).get("min_n")), (10.0, None))
 
     # 42. CLOSE_RECENT (agent txdot's RB1): the months-back date; TxDOT only;
     #     the open top band and other markets keep all history
@@ -7932,6 +8702,57 @@ def _selftest():
                                     ("2026-02-01", "L9", 99.0, 1.0, "2026")])],
                        "2026-01-01", "txdot", "10-50")[1:]),
         ((12.0, 1, 12), (12.5, 4, None), (12, 1)))
+
+    # 47. BAND_WINDOW (agent band): the same-item references centred on the line's quantity.  Off: the band
+    #     rule; union: the own band + the other bands' lettings within x F (quantity-adjusted); window: every
+    #     band's lettings within x F; weight: the weighted median; nothing in reach: the band rule
+    tk47 = frozenset(item_tokens.tokens("concrete pavement 8 inch"))
+    c47 = {(tk47, "SY", "1000-5000"): [("2024-01-01", "L1", 60.0, 1100.0, ""), ("2024-02-01", "L2", 50.0, 4500.0, ""),
+                                       ("2024-03-01", "L3", 52.0, 3000.0, "")],
+           (tk47, "SY", "200-1000"): [("2024-04-01", "L4", 70.0, 900.0, ""), ("2024-05-01", "L5", 80.0, 250.0, "")]}
+
+    class _K47:
+        def obs(self, k, D):
+            return [o for o in c47.get(k, []) if o[0] < D]
+
+    class _T47:
+        pass
+    t47 = _T47()
+    t47.tok_kind, t47.D, t47.close_D, t47.comparables = _K47(), "2025-01-01", None, None   # beta -0.18
+    t47.tok_inv_all = {"SY": {w: list(c47) for w in tk47}}
+
+    def p47(q, cfg):
+        g_ = globals()
+        old_ = g_["BAND_WINDOW"]
+        g_["BAND_WINDOW"] = cfg
+        try:
+            r_ = _close_first(t47, tk47, "SY", qty_shape.band_of(q), q, "2025", "municipal")
+        finally:
+            g_["BAND_WINDOW"] = old_
+        return (round(r_["out"]["price"], 6), r_["out"]["n_projects"], r_["out"]["price_key"])
+    a47 = lambda q, qr: min(2.0, max(0.5, (q / qr) ** -0.18))   # noqa: E731
+    u47, w47 = (dict(BAND_WINDOW_SETTINGS, mode="union", F=5 ** 0.5, markets=("municipal", "txdot")),
+                dict(BAND_WINDOW_SETTINGS, mode="window", F=5 ** 0.5, markets=("municipal", "txdot")))
+    # integrator5: these checks are written for F = sqrt 5 on a city line (the installed WTD_TX is TxDOT only)
+    h47 = dict(BAND_WINDOW_SETTINGS, mode="weight", F=5.0, markets=("municipal", "txdot"))
+    chk("47 band window off: the band rule (median of the own band)", (p47(1050.0, None), p47(950.0, None)),
+        ((52.0, 3, "token_close"), (75.0, 2, "token_close")))
+    chk("47 band window union: + the next band's lettings within x sqrt(5), quantity-adjusted; none in reach: "
+        "the band rule", (p47(1050.0, u47), p47(950.0, u47), p47(2200.0, u47)),
+        ((round(statistics.median([50.0, 52.0, 60.0, 70.0 * a47(1050.0, 900.0)]), 6), 4, "token_close"),
+         (round(statistics.median([70.0, 80.0, 60.0 * a47(950.0, 1100.0)]), 6), 3, "token_close"),
+         (52.0, 3, "token_close")))
+    chk("47 band window window: every band's lettings within x sqrt(5) (own band unadjusted)",
+        (p47(1050.0, w47), p47(300.0, w47)),
+        ((round(statistics.median([60.0, 70.0 * a47(1050.0, 900.0)]), 6), 2, "token_close"),
+         (80.0, 1, "token_close")))
+    chk("47 band window weight: the weighted median (weights 1 - |ln(q/q_ref)| / ln 5)", p47(1050.0, h47),
+        (60.0, 5, "token_close"))
+    chk("47 band window: equal weights give the plain median",
+        (_bw_median([3.0, 1.0, 2.0, 4.0], [(1, "c", [("d", "a", 3.0, 1.0, "", 1.0, 1.0), ("d", "b", 1.0, 1.0, "", 1.0, 1.0),
+                                                    ("d", "c", 2.0, 1.0, "", 1.0, 1.0), ("d", "e", 4.0, 1.0, "", 1.0, 1.0)])],
+                    {"mode": "weight"}),),
+        (2.5,))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok
