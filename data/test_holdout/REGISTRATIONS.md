@@ -480,3 +480,33 @@ existing P80 floor of 80% on this scope. Historical whole-bid coverage does
 not establish that floor here. First replay the five already-reviewed historical
 city/county schedules with date-specific quantity and calibration forecasts.
 This descriptive replay cannot confirm an adoption decision.
+
+
+## 7. Batch 4 on the locked set, at the owner's request (registered 2026-11-30 04:48 CST, before the set is opened)
+
+- **The owner (chat, 2026-11-30 ~04:40 CST):** when the install is done, run the sealed test set and see the effect. (Registered with the owner's words quoted in the original language, file md5 fee7f090dcc0d632a844e55e2b9c9976, the md5 the opening logged; the quote was replaced by this English rendering after the run, because the repository is English-only. Nothing else in this registration was changed.)
+- **Status of the set.** Opened four times for confirmations (registrations 1, 2, 3 and 5) and once at the owner's request on 2026-11-29 (10 city lettings copied to an Excel for manual tests of the web app). The round-23 prospective registration says the four-opening set stays sealed; this fifth confirmation-type opening is the owner's explicit request. It is a look, not a selection: no option is chosen or tuned on it.
+- **What is compared.** A = local production before batch 4 (src/estimate_low_bid.py cf0d9f581d24ef9bda978fba4bc42757, src/comparables.py 1a240851893cf7637bc65d3bc67d2157, with its calibration, tier factors, tier notes and TxDOT D1 files; copies in handoff/scratchpad/p50fix/batch4/before_install/). B = local production after batch 4 (handoff/scratchpad/p50fix/agent_integrator/install/p_batch4_install.py variant B: src/estimate_low_bid.py e81e846b63e3ecd225dac86e7bdadbe6, src/comparables.py 6cf7e53ba4db31ec4ce3146c5445d1c2, and the files its calibrate_forward(write=True) re-fit writes).
+- **How each locked letting is priced.** Forward: at its own bid date, from public training lettings dated strictly before it (the back-test's ForwardTables at that date, as AsOfSource builds them, with each version's own dated tier notes and D1 records), with the back-test's own schedule and estimate() call; P50, P70 and P80 with the constants the back-test's forward scoring would give a letting at that date (centring, P70 divisor incl. B's 730-day city rule, P80's B80 divisor and guard), read only from the version's forward records of earlier training lettings. Two bidder modes: the actual count, and the page's pre-bid count (rule N1; B with EF). The scorer is new (handoff/scratchpad/p50fix/holdout4/); before it reads a single locked row it must reproduce, on DECOY lettings (non-held-out training lettings held out in process), the version's own forward records exactly (market total, bid part, every line record, P50, P70, P80).
+- **The measure (rule v4, ADOPTION_RULE_V4_2026-11-29.md).** The total of the eligible lines (no lump sums, no not-covered lines, no owner-set money; unpriced eligible lines out of both sides); the actual = the awarded low bidder's amounts on those lines. T1 (mean |ln P50/actual|), T2, P70 (mean |ln|, median deviation, under share), P80 (under share, median overshoot, matched-80), unit prices on lines with at least 3 bidders against the median bid (E1, E2, E3). Paired bootstrap over lettings, 2,000 resamples, seed 20261119, 90% two-sided.
+- **Reading, fixed now.** (1) The floor: B's P80 under share on the locked set at most 20% in each bidder mode. (2) B's T1 must not be significantly worse than A's (the interval's lower end at most 0) in each mode. If (1) or (2) fails, the coordinator reports it to the owner as a red flag and proposes switching batch 4 off (the backups allow an exact revert); otherwise batch 4 stays as installed. Every other number is report only. A failure of the scorer's decoy identity check stops the run before the set is read.
+- **Logging.** One row in access_log.csv before any locked row is read (naming this registration), one after with the headline.
+
+### Result of registration 7 (2026-11-30 05:24–05:26 CST, the fifth confirmation-type opening; PASS, batch 4 stays)
+
+- **Scorer.** handoff/scratchpad/p50fix/holdout4/h4_score.py (md5 b4daa4b4063e58ad97b66e112f9f0a31, unchanged from the decoy proof to the opening). Decoy proof: 60 training city lettings of 2022–26 (holdout_eval's decoy draw, seed 20261130, their keys hidden from the comparables pool) priced exactly as the locked lettings were then priced matched each version's own forward records with 0 differences in every field (2,416 line records; A actual, A N1, B actual, B with EF). The set was opened once; access_log.csv rows at 05:24:35 and 05:26:12.
+- **Scored.** 62 locked letting keys; 52 scored by both versions in both modes; the other 10 fail the same way in all four (7 without a single winner or with fewer than 2 bidders, 3 without priced rows).
+- **Results (all years, paired, B − A, 90% interval).**
+
+| | Actual bidders: A | B | Pre-bid count: A (N1) | B (N1 + EF) |
+|---|---|---|---|---|
+| T1 | 0.2209 | 0.1939 (−0.0270; −0.0440 .. −0.0108) | 0.2278 | 0.2026 (−0.0252; −0.0416 .. −0.0092) |
+| T2 (P50 median error) | 15.0% | 14.2% | 17.0% | 15.8% |
+| P70 under | 20 of 52 | 17 of 52 | 20 of 52 | 17 of 52 |
+| P80 under | 12 of 52 (23.1%) | 10 of 52 (19.2%) | 13 of 52 (25.0%) | 9 of 52 (17.3%) |
+| P80 median overshoot | 27.5% | 31.0% | 30.4% | 30.2% |
+| Matched-80 overshoot | 32.4% | 30.6% | 38.0% | 35.2% |
+| E1 (2,426 lines) | 0.4717 | 0.4475 (−0.0241; −0.0329 .. −0.0135) | same | same |
+
+- **Reading.** (1) B's P80 under share is at most 20% in both modes (19.2%, 17.3%): holds. (2) B's T1 is not significantly worse: its interval lies below 0 in both modes. PASS: batch 4 stays as installed.
+- **Margins, report only.** The actual-mode floor holds by one letting (11 of 52 would be 21.2%). On the 2024+ subset (34 lettings) B's actual-mode under share is 7 of 34 = 20.6%, as A's; T1 improves there too (−0.0130 actual, −0.0128 pre-bid), not significantly. Without the 10 lettings the owner saw on 2026-11-29, B's actual-mode share is 9 of 42 = 21.4% (A 23.8%) and T1 still improves significantly. A itself was above 20% on this set in both modes.
