@@ -81,9 +81,12 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 7, 2026-11-30, p50fix/agent_qslope/fwd/fwd_Q3TX_merge_ef.json
-#: (= the installed code's own run p50fix/batch7/fwd/fwd_Q3TX_installed_ef.json; figures in
-#: p50fix/batch7/score/acc_for_ui_Q3TX_ef.json) -- TxDOT within-item quantity slopes by item
+#: expected discount): batch 8, 2026-11-30, p50fix/agent_cityql/fwd/fwd_QL_S_ef.json
+#: (= the installed code's own run p50fix/batch8/fwd/fwd_QLS_installed_ef.json; figures in
+#: p50fix/batch8/score/acc_for_ui_QLS_ef.json) -- city lines: the market quantity slope refitted
+#: on every earlier letting, and a municipal / TxDOT level ratio by family on the same-item
+#: tiers in proportion to the TxDOT share of the line's references; on top of batch 7 --
+#: TxDOT within-item quantity slopes by item
 #: family, shrunk to the market slope, with a wider clip where well supported; on top of
 #: batch 6 -- TxDOT items that follow the job (preparing ROW,
 #: barricades / signs / traffic handling and two more, chosen by a bids-only rule) priced
@@ -100,14 +103,14 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 236, "p50_median_error": 0.165,
-                  "p80_under": 0.119, "median_overshoot": 0.396,
-                  "as_of": "2026-11-30 (expected bidders; batches 4-7 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "lettings": 236, "p50_median_error": 0.169,
+                  "p80_under": 0.123, "median_overshoot": 0.394,
+                  "as_of": "2026-11-30 (expected bidders; batches 4-8 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.137,
               "p80_under": 0.138, "median_overshoot": 0.298,
-              "as_of": "2026-11-30 (expected bidders; batches 4-7 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "as_of": "2026-11-30 (expected bidders; batches 4-8 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -116,7 +119,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7669], [0.85, 0.6864], [0.9, 0.5975], [0.95, 0.5127], [1.0, 0.4153], [1.05, 0.3305], [1.1, 0.2839], [1.15, 0.2203], [1.2, 0.1822], [1.25, 0.1483], [1.3, 0.1059], [1.35, 0.0847], [1.4, 0.072], [1.45, 0.0678], [1.5, 0.0636], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0466], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
+    "municipal": [[0.8, 0.7712], [0.85, 0.6864], [0.9, 0.6017], [0.95, 0.5085], [1.0, 0.4195], [1.05, 0.3305], [1.1, 0.2754], [1.15, 0.2161], [1.2, 0.1822], [1.25, 0.1441], [1.3, 0.1144], [1.35, 0.089], [1.4, 0.0678], [1.45, 0.0636], [1.5, 0.0593], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0508], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
     "txdot": [[0.8, 0.8292], [0.85, 0.7631], [0.9, 0.6796], [0.95, 0.5835], [1.0, 0.4863], [1.05, 0.4027], [1.1, 0.3042], [1.15, 0.2394], [1.2, 0.1721], [1.25, 0.1409], [1.3, 0.106], [1.35, 0.0786], [1.4, 0.0611], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0175], [1.75, 0.0137], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -3187,6 +3190,64 @@ class ProductionEngine:
         return result
 
     def _references_for(self, i, q, items, cls, r, to_year, target):
+        """agent citylevel (CITY_LEVEL): a city line whose price carries the
+        municipal / TxDOT level factor (trace "city_level") is reproduced from
+        its references at the price before the factor (_references_for0,
+        unchanged), then the factor is shown as the derivation's last step and
+        the line's own price restored.  Any other line: _references_for0."""
+        t = r["trace"][i]
+        cl = t.get("city_level") or {}
+        f = cl.get("factor")
+        p = t.get("price")
+        if not f or not p:
+            return self._references_for0(i, q, items, cls, r, to_year, target)
+        r0 = dict(r)
+        r0["trace"] = list(r["trace"])
+        r0["trace"][i] = dict(t, price=p / f)
+        x = self._references_for0(i, q, items, cls, r0, to_year, target)
+        if x.get("derivation") is None:
+            return x
+        el = r.get("expected_low")
+        tot = r.get("market_total") or 0.0
+        fx = r.get("fixed_total") or 0.0
+        s50 = (el - fx) / tot if (el is not None and tot > 0) else None
+        unit = items[i].get("unit") or ""
+        money = (lambda v: "${:,.2f}".format(v))
+
+        def tail(v):
+            return (" At the P50 level the line is ×%.4f of that (the "
+                    "competition discount, the comparables blend and the "
+                    "centring, spread over the lines): %s/%s."
+                    % (s50, money(v * s50), unit)) if s50 else ""
+        ri = cl.get("ratio") or {}
+        step = (" Then ×%.4f for the city / TxDOT price level: %.0f%% of the "
+                "projects behind this price are TxDOT lettings, and on the same "
+                "items in the same year cities' bids ran %.3f times TxDOT's (%s) "
+                "= %s/%s at market level." % (
+                    f, 100.0 * (cl.get("s") or 0.0), cl.get("R") or 0.0,
+                    ("this item type, %d comparisons, shrunk toward all items' %d"
+                     % (ri.get("pairs_family") or 0, ri.get("pairs_all") or 0))
+                    if ri.get("k") is not None else
+                    ("all items, %d comparisons" % (ri.get("pairs_all") or 0)),
+                    money(p), unit))
+        d = x["derivation"]
+        t0 = tail(p / f)
+        if t0 and d.endswith(t0):
+            d = d[:-len(t0)]
+        x["derivation"] = d + step + tail(p)
+        x["market_unit_price"] = p
+        x["p50_unit_price"] = (p * s50) if s50 else None
+        rep = x.get("reproduced")
+        if rep:
+            rep = dict(rep)
+            if rep.get("price"):
+                rep["price"] = rep["price"] * f
+            rep["trace_price"] = p
+            x["reproduced"] = rep
+        x["city_level"] = {"factor": f, "share": cl.get("s"), "ratio": cl.get("R")}
+        return x
+
+    def _references_for0(self, i, q, items, cls, r, to_year, target):
         E = _E()
         t, it, c = r["trace"][i], items[i], cls[i]
         market = q["market"]

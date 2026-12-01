@@ -49,6 +49,12 @@ RP = re.compile(r"\b(replac\w*|reconstruct\w*|install\w*|reset\w*|relocat\w*|"
                 r"new|rebuild\w*|reinstall\w*)\b")
 LS_UNITS = {"LS"}
 DEV_END = "2023-01-01"
+# agent cityql (batch 8; handoff/scratchpad/p50fix/agent_cityql/PREREGISTRATION.md): CMP_BETA_ALL, the markets whose
+# comparables transfer moves a comparable's unit price to the schedule's quantity, clip((q / q_C) ** beta, 0.5, 2), with
+# the market's within-item slope fitted on every candidate dated before the bid date -- the slope agent qslope's
+# QSLOPE "cut" "all" gives that market's lines -- instead of before min(bid date, DEV_END).  gamma (the lump-sum scale)
+# keeps DEV_END.  () = production.
+CMP_BETA_ALL = ()
 K_MAIN, O_MIN = 5, 0.10
 
 
@@ -612,12 +618,24 @@ class Pool:
     def keys(self):
         return [Lr["pk"] for Lr in self.ctx.L]
 
+    def beta_gamma(self, date):
+        """(beta, gamma) for a schedule bid at `date`: fitted on the candidates
+        dated before min(date, DEV_END); beta on every candidate dated before
+        `date` when this market is in CMP_BETA_ALL (agent cityql)."""
+        cut = min(date, DEV_END)
+        beta, gamma = self.bg.at(cut)[0], self.bg.at(cut)[1]
+        if self.market in CMP_BETA_ALL:
+            beta = self.bg.at(date)[0]
+        return beta, gamma
+
     def price(self, rec, keys_full, tab, owner=None, wtype="", fC=None):
         """fC: T1's f(C) for the competition adjustment (TxDOT), or None
         for production f(n_C)."""
         cut = min(rec["date"], DEV_END)
-        beta, gamma = self.bg.at(cut)[0], self.bg.at(cut)[1]
+        beta, gamma = self.beta_gamma(rec["date"])
         r = price_target(self.ctx, rec, keys_full, tab, beta, gamma, self.E,
                          owner, wtype, fC)
         r["beta"], r["gamma_c"], r["bg_cutoff"] = beta, gamma, cut
+        if self.market in CMP_BETA_ALL:          # agent cityql
+            r["beta_cutoff"] = rec["date"]
         return r

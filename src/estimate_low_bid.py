@@ -522,6 +522,25 @@ LEVEL_MIN_EACH = 3                 # both-market cell: >= 3 lettings per market
 LEVEL_MIN_CELLS_FAM = 3            # a family's own ratio: >= 3 such cells
 LEVEL_MIN_CELLS_ALL = 10           # the all-family ratio: >= 10 such cells
 ROUND13_L = ("muni_txdot_level",)  # the preset pricing_rule(round13_l=True)
+
+# AGENT CITYLEVEL (batch 7; handoff/scratchpad/p50fix/agent_citylevel/PREREGISTRATION.md): the municipal / TxDOT
+# price level of a CITY line's TxDOT references.  Round 13 (P_L, preset round13_l above) found band cells dominated
+# by TxDOT lettings pricing city lines at 0.81 of the bid median; since then most city lines are priced from the
+# same-item tiers, whose references pool both markets.  CITY_LEVEL multiplies a municipal line's price by R ** s:
+# s = the TxDOT share of the lettings behind the price (_cl_line_share), R = CityLevelRatio.ratio(family, D), the
+# same item's municipal / TxDOT level from earlier lettings only.  None = off.  Keys: "tiers" (the price keys it
+# acts on; "all" = every keyed tier), "k" (the family ratio's shrinkage, in pairs; None = the market's ratio
+# only), "min_all" (pairs the market
+# median needs), "clip" ([lo, hi] for R).  CITY_LEVEL_RECORD (report only): the share in the trace and each
+# municipal forward record's "lines_lv"; prices unchanged.
+CITY_LEVEL_SETTINGS = {'tiers': ['token_close', 'token_close_other_band', 'token_near', 'token_near_other_band'], 'k': 20.0, 'min_all': 30, 'clip': [0.5, 2.0]}
+CITY_LEVEL = dict(CITY_LEVEL_SETTINGS)   # ON (agent citylevel's form, agent cityql QL_S, batch 8, city only, local; None = off)
+CITY_LEVEL_RECORD = False
+_CL_DEPTH = [0]
+_CL_CLOSE = ("token_close", "token_close_other_band", "token_near", "token_near_other_band")
+_CL_SEM = ("semantic_same", "semantic_close")
+_CL_CELL = {"token_jaccard": "tok", "family+unit+size+band": "band", "family+unit+size": "fam",
+            "f1_nearest_size": "fam"}
 # ROUND 17 (handoff/scratchpad/p50fix/PREREGISTRATION_ROUND17.md): the
 # abandonment identity, both markets (item_tokens.ABANDON_IDENTITY: the token
 # flag and similar()'s refusal; item_tokens.ABANDON_FAMILY_KEY: also "#ab" in
@@ -744,11 +763,13 @@ TXTAIL = dict(TXTAIL_SETTINGS)   # ON since the install (agent txtail, TxDOT onl
 #       (default 5), else b_m; the result is clamped to [-0.5, 0] as the market's;
 #   "wide": None, or {"clip": (lo, hi), "se": s, "paths": ("close", "bw")}: a wider clip for a line whose family slope
 #       is well supported (its standard error se_f <= s), on the listed paths ("close": the same / similar item's other
-#       bands, "bw": BAND_WINDOW's other-band references, "sem": SEMANTIC_SAME).
+#       bands, "bw": BAND_WINDOW's other-band references, "sem": SEMANTIC_SAME);
+#   "by_market": {market: {key: value}} (addendum 1): one market's own settings over the ones above (the registered
+#       choice per market: TxDOT the family slope with the wider clip, the city the market slope alone).
 # Fitted on the comparables pool the tables carry, at the tables' own D (forward tables, as-of tables; the published
 # tables: all history): nothing new is written or read.  The trace carries the line's slope and clip ("qslope").
-QSLOPE_SETTINGS = {'cut': 'all', 'family': True, 'min_items': 5, 'markets': ('txdot',), 'wide': {'clip': (0.25, 4.0), 'se': 0.03, 'paths': ('close', 'bw', 'sem')}}
-QSLOPE = dict(QSLOPE_SETTINGS)   # ON (agent qslope Q3_TX, batch 7, local; None = off)
+QSLOPE_SETTINGS = {'cut': 'all', 'family': True, 'min_items': 5, 'markets': ('municipal', 'txdot'), 'wide': {'clip': (0.25, 4.0), 'se': 0.03, 'paths': ('close', 'bw', 'sem')}, 'by_market': {'municipal': {'family': False, 'wide': None}}}
+QSLOPE = dict(QSLOPE_SETTINGS)   # ON (agent qslope Q3_TX on TxDOT, batch 7; the city's Q1 by_market, agent cityql QL_S, batch 8; local; None = off)
 _QS_LINE = {"family": None}   # agent qslope: the family of the line item_market_price is pricing
 _LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
            ("dip", r"\b(?:dip|d\.i\.p|ductile\s*iron|di\s+(?:pipe|water|class|cl|awwa|c151|line|main)|c151)\b"),
@@ -1892,11 +1913,17 @@ def production_b():
     g["WIDTH_RULE"] = None                        # agent width
     old_qs = g["QSLOPE"]
     g["QSLOPE"] = None                            # agent qslope
+    old_cba = cmp_mod.CMP_BETA_ALL
+    cmp_mod.CMP_BETA_ALL = ()                     # agent cityql
+    old_cl = (g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"])
+    g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = None, False   # agent citylevel
     try:
         yield
     finally:
+        g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = old_cl
         g["WIDTH_RULE"] = old_wr
         g["QSLOPE"] = old_qs
+        cmp_mod.CMP_BETA_ALL = old_cba
         g["TXTAIL"] = old_tt
         g["JOB_SHARE"] = old_js
         g["CITY_RECENT"] = old_crc
@@ -2256,6 +2283,8 @@ class Tables:
         self.market_level = (MarketLevel(_reference_cells(pool),
                                          {r[1]: r[0] for r in pool}, avail)
                              if MUNI_TXDOT_LEVEL else None)
+        # agent citylevel: the municipal / TxDOT level over every letting (read at a date by AsOfSource)
+        self.city_level = CityLevelRatio(pool_c, avail) if CITY_LEVEL else None
         return self
 
     # -- the basis check, run rather than asserted in a comment -------------
@@ -2525,6 +2554,8 @@ def _blend_thin(cf, tab, family, unit, quantity, size_bucket, to_year, market,
     cf["out"]["blend"] = {"w_close": w, "close_price": p0, "classic_price": pc,
                            "classic_key": cls.get("price_key"),
                            "classic_n": cls.get("n_projects")}
+    if cls.get("city_level") is not None:        # agent citylevel
+        cf["out"]["blend"]["classic_cl"] = cls["city_level"]
     cf["why"] += "; blended with the %s price (weight %.2f)" % (
         cls.get("price_key"), 1 - w)
 
@@ -2788,13 +2819,23 @@ def _bw_median(vals, sel, note):
     return pr[-1][0]
 
 
+_QS_BM = {}   # agent qslope addendum 1: market -> (QSLOPE, its settings for that market)
+
+
 def _qs_cfg(market):
-    """agent qslope: QSLOPE's settings for this market, else None."""
+    """agent qslope: QSLOPE's settings for this market (with its "by_market" overrides), else None."""
     cf = QSLOPE
     if not cf:
         return None
-    if (market or "").strip().lower() not in cf.get("markets", ("municipal", "txdot")):
+    mk = (market or "").strip().lower()
+    if mk not in cf.get("markets", ("municipal", "txdot")):
         return None
+    bm = cf.get("by_market")
+    if bm and mk in bm:                         # addendum 1
+        c_ = _QS_BM.get(mk)
+        if c_ is None or c_[0] is not cf:
+            c_ = _QS_BM[mk] = (cf, dict(cf, **bm[mk]))
+        return c_[1]
     return cf
 
 
@@ -3535,6 +3576,8 @@ def _blend_sem(sm, tab, family, unit, quantity, size_bucket, to_year,
                           "classic_price": pc,
                           "classic_key": cls.get("price_key"),
                           "classic_n": cls.get("n_projects")}
+    if cls.get("city_level") is not None:        # agent citylevel
+        sm["out"]["blend"]["classic_cl"] = cls["city_level"]
     sm["why"] += "; blended with the %s price (weight %.2f)" % (
         cls.get("price_key"), 1 - w)
 
@@ -3567,9 +3610,234 @@ def _r13_level(tab, out, kind, key, fk, market):
         "%.4f (%s, %d cells): x %.4f" % (sc, R, scope, nc, fct))
 
 
+class CityLevelRatio:
+    """agent citylevel (CITY_LEVEL): the municipal / TxDOT price level of the same item, from the rows that may
+    train.  A pair is (token cell, year): the token cell is (the description's identity tokens, unit, quantity
+    band), the token and same-item tiers' key; a pair needs >= 1 municipal and >= 1 TxDOT letting of that year
+    in the cell available strictly before the cut; its value is ln(median of the municipal lettings' prices) -
+    ln(median of the TxDOT lettings' prices), a letting's price being the median of its bidders' unit prices in
+    the cell (the tables' grain).  ratio(family, D, k, min_all) -> (R, info): the median value over the family's
+    pairs m_f (n_f pairs; a cell's family = its rows' most common item_family), shrunk to the median over every
+    pair m_all: ln R = (n_f m_f + k m_all) / (n_f + k) (k None: ln R = m_all); None when fewer than min_all pairs
+    exist.  The cut is the
+    first day of D's month (a pair as it stood then; forward, one fit per month); D None = every letting (the
+    published tables)."""
+
+    def __init__(self, rows, avail):
+        self.av = avail
+        g = {}
+        famc = {}
+        tokc = {}
+        for mk_, pk, fam, un, sz, q, u, w, b, dn, ow, yr in rows:
+            if not un or q is None:
+                continue
+            bd = qty_shape.band_of(q)
+            if not bd:
+                continue
+            t = tokc.get(dn)
+            if t is None:
+                t = tokc[dn] = item_tokens.tokens(dn)
+            if not t:
+                continue
+            key = (t, un, bd)
+            e = g.get((key, pk, yr))
+            if e is None:
+                e = g[(key, pk, yr)] = [mk_, []]
+            e[1].append(u)
+            c = famc.get(key)
+            if c is None:
+                c = famc[key] = collections.Counter()
+            c[fam or ""] += 1
+        grp = {}
+        for (key, pk, yr), (mk_, us) in g.items():
+            if not us:
+                continue
+            s = grp.get((key, yr))
+            if s is None:
+                s = grp[(key, yr)] = ([], [])
+            s[0 if mk_ == "municipal" else 1].append(
+                (avail.get(pk, NEVER), statistics.median(us)))
+        self.pairs = []
+        for (key, yr), (m, t) in grp.items():
+            if m and t:
+                m.sort()
+                t.sort()
+                f = sorted(famc[key].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+                self.pairs.append((f, [x[0] for x in m], [x[1] for x in m],
+                                   [x[0] for x in t], [x[1] for x in t]))
+        self.memo = {}
+
+    @staticmethod
+    def cut_of(D):
+        if not D or D == NEVER or len(str(D)) < 7:
+            return NEVER
+        return str(D)[:7] + "-01"
+
+    def fit(self, C):
+        r = self.memo.get(C)
+        if r is not None:
+            return r
+        byf = collections.defaultdict(list)
+        allv = []
+        for f, ma, mp, ta, tp in self.pairs:
+            Lm = bisect.bisect_left(ma, C)
+            Lt = bisect.bisect_left(ta, C)
+            if not Lm or not Lt:
+                continue
+            x = (math.log(statistics.median(sorted(mp[:Lm])))
+                 - math.log(statistics.median(sorted(tp[:Lt]))))
+            byf[f].append(x)
+            allv.append(x)
+        r = self.memo[C] = ({f: (len(v), statistics.median(v)) for f, v in byf.items()},
+                            (len(allv), statistics.median(allv) if allv else 0.0))
+        return r
+
+    def ratio(self, family, D, k=20.0, min_all=30, clip=None):
+        C = self.cut_of(D)
+        byf, (n_all, m_all) = self.fit(C)
+        if n_all < min_all:
+            return None, {"cut": C, "pairs_all": n_all}
+        n_f, m_f = byf.get(family or "", (0, 0.0))
+        if k is None:                    # the market's ratio only
+            lr = m_all
+        else:
+            lr = (n_f * m_f + k * m_all) / (n_f + k) if (n_f + k) > 0 else m_all
+        R = math.exp(lr)
+        if clip:
+            R = min(float(clip[1]), max(float(clip[0]), R))
+        return R, {"cut": C, "pairs_family": n_f, "m_family": m_f, "pairs_all": n_all,
+                   "m_all": m_all, "k": k}
+
+
+def _cl_on():
+    return bool(CITY_LEVEL) or bool(CITY_LEVEL_RECORD)
+
+
+def _cl_share_of(tab, lets):
+    """agent citylevel: (TxDOT share, TxDOT lettings, lettings) of a set of letting keys, or None."""
+    mu = getattr(tab, "muni_lets", None)
+    if mu is None:
+        return None
+    ls = set(lets or ())
+    if not ls:
+        return None
+    t = sum(1 for pk in ls if pk not in mu)
+    return (t / float(len(ls)), t, len(ls))
+
+
+def _cl_cell_lets(tab, ref):
+    """agent citylevel: the letting keys of the pooled reference cell ref = (kind, key) at the tables' date."""
+    kind, key = ref
+    mp = getattr(tab, {"tok": "ref_tok", "band": "ref_band", "fam": "ref"}[kind], None)
+    mp = getattr(mp, "pooled", mp)               # MC's _MktMap: the pooled map
+    fk_ = getattr(mp, "fk", None)
+    if fk_ is None:
+        return None
+    return [o[1] for o in fk_.obs(key, getattr(mp, "D", None) or NEVER)]
+
+
+def _cl_line_share(tab, out, ref=None):
+    """agent citylevel: {"s", "t", "n", "src"[, "classic_s", "w"]} for a priced municipal line -- s = the TxDOT
+    share of the lettings behind its price (a thin blend's classic price enters by its weight) -- or None.
+    ref: the (kind, key) of the token / band / family cell behind a cell-tier price."""
+    if not out.get("price"):
+        return None
+    pk_ = out.get("price_key")
+    bl, wk = None, None
+    if pk_ in _CL_CLOSE:
+        a = _cl_share_of(tab, out.get("close_lets"))
+        if a is None:
+            return None
+        res = {"s": a[0], "t": a[1], "n": a[2], "src": "close"}
+        cr = out.get("close_recent") or {}
+        if cr.get("all_lets") is not None and cr.get("w") is not None:
+            b = _cl_share_of(tab, cr.get("all_lets"))
+            if b is not None:
+                w_ = float(cr["w"])
+                res = {"s": w_ * a[0] + (1.0 - w_) * b[0], "t": b[1], "n": b[2], "src": "close_recent"}
+        bl, wk = out.get("blend"), "w_close"
+    elif pk_ in _CL_SEM:
+        a = _cl_share_of(tab, out.get("semantic_lets"))
+        if a is None:
+            return None
+        res = {"s": a[0], "t": a[1], "n": a[2], "src": "semantic"}
+        bl, wk = out.get("blend"), "w_semantic"
+    elif pk_ in _CL_CELL:
+        if out.get("muni_cell"):
+            n_ = int(out.get("n_projects") or 0)
+            res = {"s": 0.0, "t": 0, "n": n_, "src": "muni_cell"}
+        else:
+            lets = _cl_cell_lets(tab, ref) if ref is not None else None
+            a = _cl_share_of(tab, lets)
+            if a is None:
+                return None
+            res = {"s": a[0], "t": a[1], "n": a[2], "src": ref[0]}
+    else:
+        return None
+    if bl and wk and bl.get(wk) is not None:
+        w_ = float(bl[wk])
+        c_ = bl.get("classic_cl")
+        cs = c_.get("s") if c_ else None
+        res["classic_s"] = cs
+        res["w"] = w_
+        res["s"] = w_ * res["s"] + (1.0 - w_) * (cs if cs is not None else 0.0)
+    return res
+
+
+def _cl_apply(tab, out, family, c):
+    """agent citylevel (CITY_LEVEL): x R ** s on a municipal line of a listed tier."""
+    cf = CITY_LEVEL
+    tiers = cf.get("tiers", "all")
+    if tiers != "all" and out.get("price_key") not in tiers:
+        return
+    if not c.get("s"):
+        return
+    cl = getattr(tab, "city_level", None)
+    if cl is None:
+        return
+    D = getattr(tab, "D", None)
+    k_ = cf.get("k", 20.0)
+    R, info = cl.ratio(family, D, None if k_ is None else float(k_), int(cf.get("min_all", 30)), cf.get("clip"))
+    if R is None:
+        return
+    fct = R ** c["s"]
+    out["price"] *= fct
+    c.update({"R": R, "factor": fct, "ratio": info})
+    out["why"].append("CITY_LEVEL: TxDOT share %.2f of the lettings behind the price; municipal / TxDOT level "
+                      "%.4f (%s, %d pairs, shrunk to %d): x %.4f" % (
+                          c["s"], R, family or "-", info.get("pairs_family") or 0, info.get("pairs_all") or 0,
+                          fct))
+
+
 def item_market_price(tab, family, unit, quantity, size_bucket="",
                       to_year=None, market="municipal",
                       description="", size_in=None, bid_date=None):
+    """agent citylevel: _item_market_price0 (the tiers); for a municipal line under CITY_LEVEL or
+    CITY_LEVEL_RECORD the TxDOT share of the lettings behind its price goes into the trace ("city_level"), and
+    under CITY_LEVEL the outermost call (not a thin blend's classic price) multiplies the price by R ** s."""
+    if not _cl_on() or (market or "").strip().lower() != "municipal":
+        return _item_market_price0(tab, family, unit, quantity, size_bucket, to_year, market, description,
+                                   size_in, bid_date=bid_date)
+    _CL_DEPTH[0] += 1
+    try:
+        out = _item_market_price0(tab, family, unit, quantity, size_bucket, to_year, market, description,
+                                  size_in, bid_date=bid_date)
+    finally:
+        _CL_DEPTH[0] -= 1
+    ref = out.pop("_cl_ref", None)               # never left in a trace (it holds a frozenset)
+    c = _cl_line_share(tab, out, ref)
+    if c is None and out.get("city_level") is not None:
+        c = out["city_level"]                    # LINETAIL's refusal path returns an inner call's out
+    if c is not None:
+        out["city_level"] = c
+        if CITY_LEVEL and _CL_DEPTH[0] == 0:
+            _cl_apply(tab, out, family, c)
+    return out
+
+
+def _item_market_price0(tab, family, unit, quantity, size_bucket="",
+                        to_year=None, market="municipal",
+                        description="", size_in=None, bid_date=None):
     """The ALL-BIDS market unit price for one pay item, escalated and
     quantity-adjusted.  No discount here -- that belongs on the total.
     size_in: the line's own parsed size (F1, see SizeCells).  bid_date: the
@@ -3689,6 +3957,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
                 out["why"].append(
                     "matched on item words, Jaccard %.2f over %d candidate "
                     "cells" % (pick[0], len(hits)))
+                if _cl_on():                     # agent citylevel: the cell behind the price
+                    out["_cl_ref"] = ("tok", (frozenset((row.get("tok") or "").split()), unit, qb0))
                 return out
 
     # Round 24 (FALLBACK_CLOSE): a wider word match before the family tables.
@@ -3797,6 +4067,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
             # out of the band it was just measured in.
             if MUNI_TXDOT_LEVEL:
                 _r13_level(tab, out, "band", _kb13, fk, market)
+            if _cl_on():                         # agent citylevel: the cell behind the price
+                out["_cl_ref"] = ("band", _kb13)
             return out
 
     # Tier 2: the pooled family median, scaled into this item's band.
@@ -3976,6 +4248,8 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     out["price"] = p
     if MUNI_TXDOT_LEVEL:
         _r13_level(tab, out, "fam", _k13, fk, market)
+    if _cl_on():                                 # agent citylevel: the cell behind the price
+        out["_cl_ref"] = ("fam", _k13)
     return out
 
 
@@ -5693,6 +5967,24 @@ def _tf2_key(t, it, cfg, to_year):
     return tf2_key(t.get("price_key"), q, _tf2_attrs(t, it), cfg.get("split"), to_year)
 
 
+def _line_records_lv(keys, items, trace):
+    """agent citylevel (CITY_LEVEL_RECORD, report only): per priced item [index of its key in the record's
+    lines, our amount, price key, quantity, s, TxDOT lettings, lettings, source, factor, R]."""
+    idx, out = {}, []
+    for k in keys:
+        idx.setdefault(k, len(idx))
+    for k, it, t in zip(keys, items, trace):
+        if t.get("fixed_amount") or t.get("uncovered") or not t.get("price"):
+            continue
+        q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+        if q <= 0:
+            continue
+        c = t.get("city_level") or {}
+        out.append([idx[k], t["price"] * q, t.get("price_key") or "", q, c.get("s"), c.get("t"), c.get("n"),
+                    c.get("src"), c.get("factor"), c.get("R")])
+    return out
+
+
 def _line_records_x(keys, items, trace):
     """agent tier2 (RECORD_LINES_X, report only): per priced item [index of its key in the record's lines, our
     amount, price key, quantity] + _tf2_attrs."""
@@ -6146,6 +6438,8 @@ class AsOfSource:
         ft.muni_lets = self.muni_lets           # CITY_RECENT (agent cityrb)
         ft.market_level = (getattr(tab, "market_level", None)
                            if MUNI_TXDOT_LEVEL else None)
+        ft.city_level = (getattr(tab, "city_level", None)
+                         if CITY_LEVEL else None)   # agent citylevel
         ft.calib = tab.calib
         ft.as_of = D
         return ft
@@ -6592,6 +6886,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     # MUNI_TXDOT_LEVEL is on
     ml13 = (MarketLevel(cells, {r[1]: r[0] for r in pool}, avail)
             if (MUNI_TXDOT_LEVEL or fitted is not None) else None)
+    cl7 = CityLevelRatio(pool_c, avail) if CITY_LEVEL else None   # agent citylevel
     pools = comparables_pools(pool, avail)
     t1 = T1State(pool, avail) if TXDOT_C4D1 else None
     kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
@@ -6712,6 +7007,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.sem_kind = sem_kind               # SEMANTIC_SAME
             ft.muni_lets = muni_lets             # CITY_RECENT (agent cityrb)
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
+            ft.city_level = cl7                  # agent citylevel (None when off)
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
             cov["not_covered"] += 1
@@ -6833,6 +7129,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                 if RECORD_LINES_X and TIER_FACTORS:   # agent tier2 (report only)
                     rec["lines_x"] = _line_records_x(keys, items, r["trace"])
                     rec["to_year_x"] = yr or None
+                if CITY_LEVEL_RECORD and mk == "municipal":   # agent citylevel (report only)
+                    rec["lines_lv"] = _line_records_lv(keys, items, r["trace"])
                 rec["lines"] = _line_records(d, sched, items, keys,
                                              r["trace"], unc, ok)
             if wsig_ is not None:            # WIDTH_RULE (agent width)
@@ -8967,6 +9265,106 @@ def _selftest():
                                                     ("d", "c", 2.0, 1.0, "", 1.0, 1.0), ("d", "e", 4.0, 1.0, "", 1.0, 1.0)])],
                     {"mode": "weight"}),),
         (2.5,))
+
+    # 48. CITY_LEVEL (agent citylevel, batch 7): the municipal / TxDOT level of a city line's TxDOT references.
+    #     The pairs (token cell, year) need both markets before the cut (the first day of the bid month); a
+    #     family's ratio is shrunk to the market's; s = the TxDOT share of the lettings behind the price (CITY_RECENT's
+    #     all-history half and a thin blend's classic price by their weights); x R ** s at the outermost call on a
+    #     municipal line of a listed tier; TxDOT lines, the switch off and production B are untouched
+    av48 = {"M1": "2023-03-01", "M2": "2023-06-01", "T1": "2023-02-01", "M3": "2024-05-01", "T2": "2024-04-01",
+            "M4": "2025-02-01", "T3": "2025-03-15"}
+    r48 = [("municipal", "M1", "pavement_marking", "LF", "", 500.0, 1.10, False, "b", "pavement marking 4 in", "", "2023"),
+           ("municipal", "M1", "pavement_marking", "LF", "", 500.0, 1.30, False, "c", "pavement marking 4 in", "", "2023"),
+           ("municipal", "M2", "pavement_marking", "LF", "", 600.0, 1.40, False, "b", "pavement marking 4 in", "", "2023"),
+           ("txdot", "T1", "pavement_marking", "LF", "", 700.0, 1.00, False, "d", "pavement marking 4 in", "", "2023"),
+           ("municipal", "M3", "storm_pipe", "LF", "", 300.0, 90.0, False, "b", "rcp 24 in", "", "2024"),
+           ("txdot", "T2", "storm_pipe", "LF", "", 300.0, 100.0, False, "d", "rcp 24 in", "", "2024"),
+           ("municipal", "M4", "storm_pipe", "LF", "", 300.0, 150.0, False, "b", "rcp 24 in", "", "2025"),
+           ("txdot", "T3", "storm_pipe", "LF", "", 300.0, 100.0, False, "d", "rcp 24 in", "", "2025")]
+    cl48 = CityLevelRatio(r48, av48)
+    x1, x2, x3 = math.log(1.3 / 1.0), math.log(0.9), math.log(1.5)
+    chk("48 city level: the pairs (cell, year) with both markets", len(cl48.pairs), 3)
+    chk("48 city level: a cut before the pair's lettings sees nothing; the cut is the bid month's first day",
+        (cl48.ratio("pavement_marking", "2023-03-01", 0.0, 1)[0], CityLevelRatio.cut_of("2024-05-17"),
+         CityLevelRatio.cut_of(None)), (None, "2024-05-01", NEVER))
+    chk("48 city level: the municipal lettings available then (M1 only on 2023-04-xx)",
+        round(cl48.ratio("pavement_marking", "2023-04-20", 0.0, 1)[0], 9), round(1.2, 9))
+    chk("48 city level: the family's median shrunk to every pair's (k = 2)",
+        round(math.log(cl48.ratio("storm_pipe", NEVER, 2.0, 1)[0]), 9),
+        round((2 * statistics.median([x2, x3]) + 2 * statistics.median([x1, x2, x3])) / 4.0, 9))
+    chk("48 city level: a family without pairs takes the market's; too few pairs: no ratio; k None: the market's",
+        (round(math.log(cl48.ratio("water_pipe", NEVER, 2.0, 1)[0]), 9), cl48.ratio("water_pipe", NEVER, 2.0, 4)[0],
+         round(math.log(cl48.ratio("storm_pipe", NEVER, None, 1)[0]), 9)),
+        (round(statistics.median([x1, x2, x3]), 9), None, round(statistics.median([x1, x2, x3]), 9)))
+
+    class _T48:
+        pass
+    t48 = _T48()
+    t48.muni_lets, t48.D, t48.city_level = frozenset(("M1", "M2", "M3", "M4")), "2026-01-15", cl48
+    chk("48 city level: the share of the close tier, CITY_RECENT's all-history half and a thin blend",
+        tuple(round(_cl_line_share(t48, o_)["s"], 9) for o_ in (
+            {"price": 1.0, "price_key": "token_close", "close_lets": ["M1", "T1", "T2", "T3"]},
+            {"price": 1.0, "price_key": "token_close", "close_lets": ["M1"],
+             "close_recent": {"w": 0.5, "all_lets": ["M1", "T1"]}},
+            {"price": 1.0, "price_key": "token_close", "close_lets": ["T1"],
+             "blend": {"w_close": 0.5, "classic_cl": {"s": 0.0}}},
+            {"price": 1.0, "price_key": "semantic_same", "semantic_lets": ["T1", "T2"]},
+            {"price": 1.0, "price_key": "family+unit+size+band", "muni_cell": True, "n_projects": 4})),
+        (0.75, 0.25, 0.5, 1.0, 0.0))
+    o48 = {"price": 10.0, "price_key": "token_close", "close_lets": ["M1", "T1"], "why": []}
+    g48 = globals()
+    old48 = (g48["CITY_LEVEL"], g48["CITY_LEVEL_RECORD"], g48["_item_market_price0"])
+    try:
+        g48["_item_market_price0"] = lambda *a_, **k_: dict(o48, why=[])
+        g48["CITY_LEVEL"], g48["CITY_LEVEL_RECORD"] = None, False
+        off48 = item_market_price(t48, "storm_pipe", "LF", 300.0, "", "2026", "municipal", "rcp 24 in")
+        g48["CITY_LEVEL"] = {"tiers": "all", "k": 2.0, "min_all": 1}
+        on48 = item_market_price(t48, "storm_pipe", "LF", 300.0, "", "2026", "municipal", "rcp 24 in")
+        tx48 = item_market_price(t48, "storm_pipe", "LF", 300.0, "", "2026", "txdot", "rcp 24 in")
+        g48["CITY_LEVEL"] = {"tiers": ["semantic_same"], "k": 2.0, "min_all": 1}
+        nt48 = item_market_price(t48, "storm_pipe", "LF", 300.0, "", "2026", "municipal", "rcp 24 in")
+        g48["CITY_LEVEL"] = {"tiers": "all", "k": 2.0, "min_all": 1}
+        with production_b():
+            pb48 = (CITY_LEVEL, CITY_LEVEL_RECORD)
+        R48 = cl48.ratio("storm_pipe", "2026-01-15", 2.0, 1)[0]
+        chk("48 city level: x R ** s at the outermost municipal call; off, TxDOT and an unlisted tier untouched; "
+            "production B clears it",
+            (off48["price"], "city_level" in off48, round(on48["price"], 9), round(on48["city_level"]["s"], 9),
+             tx48["price"], "city_level" in tx48, nt48["price"], pb48, _CL_DEPTH[0]),
+            (10.0, False, round(10.0 * R48 ** 0.5, 9), 0.5, 10.0, False, 10.0, (None, False), 0))
+    finally:
+        g48["CITY_LEVEL"], g48["CITY_LEVEL_RECORD"], g48["_item_market_price0"] = old48
+
+    # 49. CMP_BETA_ALL (agent cityql, batch 8): the comparables transfer's slope for a listed market is the pool's
+    #     within-item slope on every candidate dated before the bid date (QSLOPE's "cut" "all"), not before
+    #     min(date, 2023-01-01); gamma keeps its cut; off () = production; production B (B80) clears it
+    L49 = [{"pk": "A", "date": "2021-06-01", "nonls": 1000.0, "lines": [{"iid": 0, "ls": False, "q": 10.0, "u": 100.0}]},
+           {"pk": "B", "date": "2022-06-01", "nonls": 6000.0, "lines": [{"iid": 0, "ls": False, "q": 100.0, "u": 60.0}]},
+           {"pk": "C", "date": "2024-06-01", "nonls": 8000.0, "lines": [{"iid": 0, "ls": False, "q": 100.0, "u": 80.0}]}]
+    pl49 = comparables.Pool.__new__(comparables.Pool)
+    pl49.bg, pl49.market = comparables.BetaGamma(L49), "municipal"
+    old49 = comparables.CMP_BETA_ALL
+    try:
+        comparables.CMP_BETA_ALL = ()
+        off49 = pl49.beta_gamma("2025-03-01")
+        comparables.CMP_BETA_ALL = ("municipal",)
+        on49 = pl49.beta_gamma("2025-03-01")
+        early49 = pl49.beta_gamma("2022-09-01")
+        pl49.market = "txdot"
+        tx49 = pl49.beta_gamma("2025-03-01")
+        pl49.market = "municipal"
+        with production_b():
+            pb49 = comparables.CMP_BETA_ALL
+        chk("49 CMP_BETA_ALL: off = the 2023 cut; on = every candidate before the date; before 2023 the same; "
+            "gamma kept; an unlisted market untouched; production B clears it",
+            (round(off49[0], 6), round(on49[0], 6), round(early49[0], 6), on49[1] == off49[1],
+             round(tx49[0], 6), pb49, comparables.CMP_BETA_ALL),
+            (round(math.log(0.6) / math.log(10.0), 6),
+             round(max(-0.5, min(0.0, comparables.BetaGamma(L49).at("2025-03-01")[2])), 6),
+             round(math.log(0.6) / math.log(10.0), 6), True,
+             round(math.log(0.6) / math.log(10.0), 6), (), ("municipal",)))
+    finally:
+        comparables.CMP_BETA_ALL = old49
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok
