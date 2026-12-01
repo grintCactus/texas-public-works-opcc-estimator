@@ -555,3 +555,31 @@ Run `handoff/scratchpad/prospective_test/out/confirm_20261201_054018/` (lettings
 - **Criteria (DFW).** (1) P80 under-rate at most 20%: 8 of 16 = 50%, FAILS. (2) P50 median |ln| error at most 0.25: 0.234, holds. (3) Engineer's estimate: only 3 DFW lettings print one (and the Frisco Legacy Dr EE column is misread by the production parser, EE / low 236), so it does not apply. **Not confirmed.** The page's 13% P80 promise does not hold on these 16 new DFW lettings; the 'auto' bidder count gives the same picture (P80 under 50%).
 - **Report only (not part of the decision).** DFW lettings where the estimate covers at least 80% of the low bid's dollars (11, ordinary unit-price civil work): P50 / low 0.92, median abs ln 0.12, P80 under 4 of 11; the 5 others (water well, pump station and ground storage tank, lift station, tank recommendation, screening wall: covered 13-82%) all fall under P80. Houston city / county against the engineers on the 11 lettings that print an estimate: engineers' median ratio 1.475 (abs ln 0.389), ours 0.280, ours closer on 8 of 11. Houston utility-district tabs (developer subdivision work): ours about 2x the low bid; the worst letting (Silverthorne detention and grading, 223,554 CY of pond excavation at $1.00 / CY and hauling at $1.60 / CY against our $59.56 and $27.26) is read correctly: a market the DFW public-works history does not contain.
 - **Reading.** On new DFW civil lettings the P50 is close (12% median error where it covers the job) but runs low (0.85-0.92), so P80 is not conservative enough out of sample; facility and specialty jobs (wells, pumps, tanks) are the weak spot. Houston needs a regional level (city / county about 0.8x of ours; utility-district developer work about 0.5x). Small sample: 16 DFW lettings.
+
+### Registration 9: the live version on the prospective set, beside Registration 8's local result (registered 2026-12-01 06:29 CST, before the live version priced any test letting)
+
+The owner, 2026-12-01 06:29 (in Chinese): "run my live version on what was just tested and show the result".
+
+- **What is tested.** The live web app at https://129-146-109-44.sslip.io as it runs: commit 878cce1, estimator 07deb917577d18d7f7d85a92e1e80438, data 2026-11-22 07:23 (latest letting 2026-11-12), through its own `POST /api/estimate`, unchanged. Script `handoff/scratchpad/prospective_test/score_live.py` (md5 recorded in the result).
+- **Population and rules.** Identical to Registration 8: the same 117 lettings, schedules built by the same `score_prospective.py` code (winner's bid-form lines, owner-set allowances at face value), both bidder counts (the tab's, and "auto"), like-for-like on the lines the live estimate covers (priced or owner-set in its response), the engineer's estimate where it covers at least 90% of those lines.
+- **Known difference.** The live version prices a past bid date from its whole history (pricing as of the bid date came later, local commit 2749286), so a letting dated before 2026-11-12 may be priced with later prices. Every measure is also reported on the lettings dated 2026-06-01 or later.
+- **Comparison (DFW, the tab's count).** Batches 4-12 count as helping on unseen DFW lettings if the local version's P50 median |ln| error is not larger than the live version's by more than 0.02 AND its P80 under-rate is not higher. With 16 lettings this is a weak test either way; Houston and all lettings are reported, no verdict.
+- **Not allowed.** Tuning anything, or changing the population or the measures after seeing results.
+
+### Result of registration 9 (2026-12-01 06:38 CST, second opening of the prospective set): local not worse than live on DFW; better in Houston
+
+Run `handoff/scratchpad/prospective_test/out/live_20261201_063018/` (`score_live.py` md5 303291c4962c9cd1db480d1db7d9dc5c; every response from estimator 07deb917; 0 errors), side by side in its `compare.md`. Same 113 priced lettings as registration 8.
+
+| group (tab's count) | version | P50 / low median | median abs ln | P80 under | local closer |
+|---|---|---|---|---|---|
+| DFW (16) | local 7cb90fd | 0.852 | 0.234 | 8 (50%) | 6 of 16 |
+| | live 878cce1 | 0.817 | 0.245 | 9 (56%) | |
+| Houston city / county (43) | local | 1.207 | 0.280 | 6 (14%) | 30 of 43 |
+| | live | 1.229 | 0.356 | 9 (21%) | |
+| Houston districts, LJA (54) | local | 1.967 | 0.710 | 6 (11%) | 48 of 54 |
+| | live | 2.386 | 0.925 | 7 (13%) | |
+| all (113) | local | 1.405 | 0.478 | 20 (18%) | 84 of 113 |
+| | live | 1.490 | 0.610 | 25 (22%) | |
+
+- **Registered comparison (DFW).** Local's median abs ln 0.234 is not larger than live's 0.245, and its P80 under-rate (50%) is not higher than live's (56%): batches 4-12 count as helping on unseen DFW lettings, a weak result: letting by letting the live version is closer on 10 of 16. On lettings dated 2026-06-01 or later (8 DFW; no look-ahead advantage for live): local 0.154 against 0.189, P80 under 2 against 3, local closer on 3 of 8.
+- **Reading.** Batches 4-12 help clearly out of region (Houston city / county: abs ln 0.280 against 0.356, closer on 30 of 43; utility districts 0.710 against 0.925) and about even on DFW. The DFW P80 under-rate of about half is shared by both versions: it is not caused by batches 4-12.
