@@ -728,6 +728,28 @@ JOB_SHARE = dict(JOB_SHARE_SETTINGS)   # ON (agent share2 SHBL_WS, batch 6, loca
 #     beta = the comparables' within-item quantity slope (_close_beta), because that band has no upper bound.
 TXTAIL_SETTINGS = {"markets": ("txdot",), "ob_near": 3.0}   # agent txtail A1_OBN3
 TXTAIL = dict(TXTAIL_SETTINGS)   # ON since the install (agent txtail, TxDOT only, local)
+# AGENT QSLOPE (handoff/scratchpad/p50fix/agent_qslope/PREREGISTRATION.md): QSLOPE, the within-item quantity slope beta
+# that moves an earlier letting's unit price from its quantity q_ref to the line's quantity q by the factor
+# clip((q / q_ref) ** beta, lo, hi): CLOSE_FIRST / FALLBACK_CLOSE's other-band references, BAND_WINDOW's other-band
+# references and SEMANTIC_SAME's references (the comparables' own line transfer is unchanged).  None = production: one
+# beta per market (comparables.BetaGamma: the winner's unit prices of the earlier scorable lettings, one point per item
+# and letting, OLS within item over the items seen in >= 2 lettings dated before min(D, 2023-01-01), clamped to
+# [-0.5, 0]) and lo, hi = 0.5, 2.  Else a dict:
+#   "markets": the markets it acts on;
+#   "cut": "dev" = production's min(D, 2023-01-01); "all" = every letting dated before D (the published tables: all);
+#   "family": True = the line's FAMILY slope b_f (the same within-item fit on the items of that family; an item's
+#       family is the most common family of its winner lines), shrunk toward the market slope b_m by its evidence
+#       (empirical Bayes: beta = (b_f / se_f^2 + b_m / tau2) / (1 / se_f^2 + 1 / tau2), tau2 the DerSimonian-Laird
+#       between-family variance of the slopes at the same cut; tau2 = 0 gives b_m); a family needs "min_items" items
+#       (default 5), else b_m; the result is clamped to [-0.5, 0] as the market's;
+#   "wide": None, or {"clip": (lo, hi), "se": s, "paths": ("close", "bw")}: a wider clip for a line whose family slope
+#       is well supported (its standard error se_f <= s), on the listed paths ("close": the same / similar item's other
+#       bands, "bw": BAND_WINDOW's other-band references, "sem": SEMANTIC_SAME).
+# Fitted on the comparables pool the tables carry, at the tables' own D (forward tables, as-of tables; the published
+# tables: all history): nothing new is written or read.  The trace carries the line's slope and clip ("qslope").
+QSLOPE_SETTINGS = {'cut': 'all', 'family': True, 'min_items': 5, 'markets': ('txdot',), 'wide': {'clip': (0.25, 4.0), 'se': 0.03, 'paths': ('close', 'bw', 'sem')}}
+QSLOPE = dict(QSLOPE_SETTINGS)   # ON (agent qslope Q3_TX, batch 7, local; None = off)
+_QS_LINE = {"family": None}   # agent qslope: the family of the line item_market_price is pricing
 _LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
            ("dip", r"\b(?:dip|d\.i\.p|ductile\s*iron|di\s+(?:pipe|water|class|cl|awwa|c151|line|main)|c151)\b"),
            ("pvc", r"\b(?:pvc|c900|c905|sdr\s*\d+|dr\s*\d+)\b"),
@@ -1868,10 +1890,13 @@ def production_b():
     g["TXTAIL"] = None                            # agent txtail
     old_wr = g["WIDTH_RULE"]
     g["WIDTH_RULE"] = None                        # agent width
+    old_qs = g["QSLOPE"]
+    g["QSLOPE"] = None                            # agent qslope
     try:
         yield
     finally:
         g["WIDTH_RULE"] = old_wr
+        g["QSLOPE"] = old_qs
         g["TXTAIL"] = old_tt
         g["JOB_SHARE"] = old_js
         g["CITY_RECENT"] = old_crc
@@ -2729,7 +2754,7 @@ def _bw_select(tab, cf, same, other, quantity, qb0, market):
             if not own:
                 if beta is None:
                     beta = _close_beta(tab, market)
-                f_ *= min(2.0, max(0.5, (quantity / q_) ** beta))
+                f_ *= _qs_f(quantity, q_, beta, tab, market, "bw")   # agent qslope (else 0.5..2)
             ob.append(tuple(o[:5]) + (f_, w_) if mode == "weight" else tuple(o[:5]) + (f_,))
         if ob:
             out.append((j, k, ob))
@@ -2763,12 +2788,150 @@ def _bw_median(vals, sel, note):
     return pr[-1][0]
 
 
+def _qs_cfg(market):
+    """agent qslope: QSLOPE's settings for this market, else None."""
+    cf = QSLOPE
+    if not cf:
+        return None
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal", "txdot")):
+        return None
+    return cf
+
+
+def _qs_points(p):
+    """agent qslope: the pool's slope points (BetaGamma.bq: one per winner line), reduced to one per item and letting
+    (the medians of ln q and ln u, as BetaGamma.at does), sorted by date, and each item's family."""
+    pts = p.__dict__.get("_qs_pts")
+    if pts is None:
+        by = collections.defaultdict(list)
+        for d, iid, pk, lq, lu in p.bg.bq:
+            by[(d, iid, pk)].append((lq, lu))
+        pts = sorted((d, iid, pk, statistics.median(x for x, _ in v), statistics.median(y for _, y in v))
+                     for (d, iid, pk), v in by.items())
+        cnt = collections.defaultdict(collections.Counter)
+        for Lr in p.ctx.L:
+            for ln in Lr["lines"]:
+                if ln["iid"] >= 0:
+                    cnt[ln["iid"]][ln.get("fam") or ""] += 1
+        p._qs_fam = {iid: c.most_common(1)[0][0] for iid, c in cnt.items()}
+        p._qs_pts = pts
+        p._qs_dates = [t[0] for t in pts]
+        p._qs_memo = {}
+    return pts
+
+
+def _qs_fit(p, cut, min_items):
+    """agent qslope: the within-item slope of ln u on ln q by family at a cut (the lettings dated before it) ->
+    {"m": b_m (BetaGamma's raw market slope), fam: (b_f, se_f, items), "_tau2": the DerSimonian-Laird
+    between-family variance}; memoised per pool and cut."""
+    pts = _qs_points(p)
+    k = bisect.bisect_left(p._qs_dates, cut)
+    key = (k, min_items)
+    if key in p._qs_memo:
+        return p._qs_memo[key]
+    acc = {}
+    for d, iid, pk, x, y in pts[:k]:
+        a = acc.get(iid)
+        if a is None:
+            a = acc[iid] = [0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        a[0] += 1
+        a[1] += x
+        a[2] += y
+        a[3] += x * x
+        a[4] += x * y
+        a[5] += y * y
+    fam = p._qs_fam
+    fs = {}
+    for iid in sorted(acc):
+        n, sx, sy, sxx, sxy, syy = acc[iid]
+        if n < 2:
+            continue
+        f = fs.setdefault(fam.get(iid, ""), [0.0, 0.0, 0.0, 0, 0])
+        f[0] += sxy - sx * sy / n
+        f[1] += sxx - sx * sx / n
+        f[2] += syy - sy * sy / n
+        f[3] += n
+        f[4] += 1
+    bg = p.bg.at(cut)
+    res = {"m": bg[2] if bg[2] is not None else 0.0}
+    est = []
+    for f in sorted(fs):
+        sxy, sxx, syy, n, ni = fs[f]
+        if not f or ni < min_items or sxx <= 1e-12:
+            continue
+        b = sxy / sxx
+        s2 = max(0.0, syy - b * sxy) / max(1, n - ni - 1)
+        se = math.sqrt(s2 / sxx)
+        if se <= 0:
+            continue
+        res[f] = (b, se, ni)
+        est.append((b, se))
+    tau2 = 0.0
+    if len(est) >= 2:
+        w = [1.0 / se ** 2 for _, se in est]
+        W = math.fsum(w)
+        bw = math.fsum(wi * b for wi, (b, _) in zip(w, est)) / W
+        Q = math.fsum(wi * (b - bw) ** 2 for wi, (b, _) in zip(w, est))
+        den = W - math.fsum(wi * wi for wi in w) / W
+        tau2 = max(0.0, (Q - (len(est) - 1)) / den) if den > 0 else 0.0
+    res["_tau2"] = tau2
+    p._qs_memo[key] = res
+    return res
+
+
+def _qs_line(tab, market):
+    """agent qslope: (beta, wide clip or None, paths, note) for the line being priced (its family: _QS_LINE), or None
+    (QSLOPE off for this market, or no comparables pool: production's beta and clip)."""
+    cf = _qs_cfg(market)
+    if cf is None:
+        return None
+    pools = getattr(tab, "comparables", None) or {}
+    p = pools.get(market) if hasattr(pools, "get") else None
+    if p is None:
+        return None
+    D = getattr(tab, "D", None) or "9999-12-31"
+    cut = min(D, comparables.DEV_END) if cf.get("cut", "dev") == "dev" else D
+    fam = _QS_LINE.get("family") or ""
+    mi = int(cf.get("min_items", 5))
+    fit = _qs_fit(p, cut, mi)
+    b_m = fit["m"]
+    beta, se, src = b_m, None, "market"
+    if cf.get("family") and fam in fit:
+        b_f, se, ni = fit[fam]
+        t2 = fit["_tau2"]
+        if t2 > 0:
+            beta = (b_f / se ** 2 + b_m / t2) / (1.0 / se ** 2 + 1.0 / t2)
+            src = "family"
+    beta = min(0.0, max(-0.5, beta))
+    wd = cf.get("wide")
+    wide = None
+    if wd and src == "family" and se is not None and se <= float(wd.get("se", 0.0)):
+        wide = (float(wd["clip"][0]), float(wd["clip"][1]))
+    paths = tuple(wd.get("paths", ("close", "bw"))) if wide else ()
+    note = {"beta": beta, "family": fam if src == "family" else None, "cut": cut,
+            "se": se, "clip": list(wide) if wide else [0.5, 2.0], "clip_paths": list(paths)}
+    return beta, wide, paths, note
+
+
+def _qs_f(quantity, q, beta, tab=None, market=None, path="close"):
+    """The quantity factor clip((quantity / q) ** beta, lo, hi): production's 0.5..2, or the wider clip QSLOPE gives
+    this line's well-supported family slope on this path (agent qslope)."""
+    if QSLOPE:
+        l_ = _qs_line(tab, market)
+        if l_ is not None and l_[1] is not None and path in l_[2]:
+            return min(l_[1][1], max(l_[1][0], (quantity / q) ** beta))
+    return min(2.0, max(0.5, (quantity / q) ** beta))
+
+
 def _close_beta(tab, market):
     """Rounds 22-24: the comparables' within-item quantity slope for a market."""
     pools = getattr(tab, "comparables", None) or {}
     p = pools.get(market) if hasattr(pools, "get") else None
     if p is None:
         return -0.18
+    qs_ = _qs_line(tab, market) if QSLOPE else None     # agent qslope
+    if qs_ is not None:
+        return qs_[0]
     cut = min(getattr(tab, "D", None) or "9999-12-31", comparables.DEV_END)
     return p.bg.at(cut)[0]
 
@@ -2861,7 +3024,7 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
             if len(o_) > 5:                     # agent size: the size factor
                 f *= o_[5]
             if (qadj or tt_top) and q and q > 0 and quantity and quantity > 0:
-                f *= min(2.0, max(0.5, (quantity / q) ** beta))
+                f *= _qs_f(quantity, q, beta, tab, market, "close")   # agent qslope (else 0.5..2)
             vals.append(pr * f)
             lets.add(pk)
             if yr:
@@ -2906,6 +3069,10 @@ def _close_first(tab, t, unit, qb0, quantity, to_year, market, cfg=None,
         cf_sm["top_qadj"] = True
     if bw_note is not None:                     # agent band: BAND_WINDOW
         cf_sm["band_window"] = bw_note
+    if QSLOPE and (qadj or tt_top or (bw_note is not None and bw_note.get("other_obs"))):   # agent qslope
+        qn_ = _qs_line(tab, market)
+        if qn_ is not None:
+            cf_sm["qslope"] = qn_[3]
     if rcn is not None:                         # agent txdot: CLOSE_RECENT
         cf_sm["close_recent"] = {"months": rcn[1], "lettings": rcn[2]}
         if crc is not None:                     # agent cityrb: the city's rule
@@ -3201,7 +3368,7 @@ def _sem_price(tab, sel, quantity, to_year, market, cfg, qadj, beta, balance):
             esc = escalation(tab, yr, to_year, market) if yr else None
             f = (esc or {}).get("factor") or 1.0
             if qadj and q and q > 0 and quantity and quantity > 0:
-                f *= min(2.0, max(0.5, (quantity / q) ** beta))
+                f *= _qs_f(quantity, q, beta, tab, market, "sem")   # agent qslope (else 0.5..2)
             vals.append(pr * f)
             dv.append(pr * f)
             lets.add(pk)
@@ -3222,6 +3389,8 @@ def _sem_price(tab, sel, quantity, to_year, market, cfg, qadj, beta, balance):
                     "qty_band": qty_shape.band_of(quantity),
                     "vintage_year": (sum(ys) / len(ys)) if ys else None,
                     "semantic_beta": beta if qadj else None,
+                    **({"semantic_qslope": _qs_line(tab, market)[3]}
+                       if (QSLOPE and qadj and _qs_line(tab, market) is not None) else {}),   # agent qslope
                     "semantic_lets": sorted(lets)},
             "why": ("semantic same item (description cosine >= %.2f, %d "
                     "description(s)): %d earlier letting(s), each escalated "
@@ -3407,6 +3576,7 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     schedule's bid date (CITY_RECENT's window end on the published tables)."""
     out = {"family": family, "unit": unit, "quantity": quantity,
            "price": None, "why": [], "usable": None, "price_key": None}
+    _QS_LINE["family"] = family                 # agent qslope: the family slope of this line
     # the band and family tables key a removal-only line apart (family_key)
     fk = family_key(family, description)
 

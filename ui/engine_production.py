@@ -81,8 +81,11 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 6, 2026-11-30, p50fix/agent_share2/fwd/fwd_SHBL_WS_ef.json
-#: (score/acc_for_ui_SHBL_WS_ef.json) -- TxDOT items that follow the job (preparing ROW,
+#: expected discount): batch 7, 2026-11-30, p50fix/agent_qslope/fwd/fwd_Q3TX_merge_ef.json
+#: (= the installed code's own run p50fix/batch7/fwd/fwd_Q3TX_installed_ef.json; figures in
+#: p50fix/batch7/score/acc_for_ui_Q3TX_ef.json) -- TxDOT within-item quantity slopes by item
+#: family, shrunk to the market slope, with a wider clip where well supported; on top of
+#: batch 6 -- TxDOT items that follow the job (preparing ROW,
 #: barricades / signs / traffic handling and two more, chosen by a bids-only rule) priced
 #: as a blend of the unit price and a forward share of the schedule's other lines; on top
 #: of batch 5 (B_WTD_TX, agent_integrator5) -- evidence-age tier factors only on at least
@@ -99,12 +102,12 @@ MARKET_ACCURACY = {
                            "unit-priced lines (no lump sums or not-covered items)",
                   "lettings": 236, "p50_median_error": 0.165,
                   "p80_under": 0.119, "median_overshoot": 0.396,
-                  "as_of": "2026-11-30 (expected bidders; batches 4-6 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "as_of": "2026-11-30 (expected bidders; batches 4-7 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.137,
-              "p80_under": 0.138, "median_overshoot": 0.301,
-              "as_of": "2026-11-30 (expected bidders; batches 4-6 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "p80_under": 0.138, "median_overshoot": 0.298,
+              "as_of": "2026-11-30 (expected bidders; batches 4-7 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -114,7 +117,7 @@ MARKET_ACCURACY = {
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
     "municipal": [[0.8, 0.7669], [0.85, 0.6864], [0.9, 0.5975], [0.95, 0.5127], [1.0, 0.4153], [1.05, 0.3305], [1.1, 0.2839], [1.15, 0.2203], [1.2, 0.1822], [1.25, 0.1483], [1.3, 0.1059], [1.35, 0.0847], [1.4, 0.072], [1.45, 0.0678], [1.5, 0.0636], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0466], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
-    "txdot": [[0.8, 0.8279], [0.85, 0.7544], [0.9, 0.6746], [0.95, 0.581], [1.0, 0.4863], [1.05, 0.404], [1.1, 0.2993], [1.15, 0.2307], [1.2, 0.1696], [1.25, 0.1372], [1.3, 0.1035], [1.35, 0.0761], [1.4, 0.0623], [1.45, 0.0511], [1.5, 0.0399], [1.55, 0.0337], [1.6, 0.0262], [1.65, 0.0212], [1.7, 0.0175], [1.75, 0.015], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.0087], [1.95, 0.0087], [2.0, 0.0075]],
+    "txdot": [[0.8, 0.8292], [0.85, 0.7631], [0.9, 0.6796], [0.95, 0.5835], [1.0, 0.4863], [1.05, 0.4027], [1.1, 0.3042], [1.15, 0.2394], [1.2, 0.1721], [1.25, 0.1409], [1.3, 0.106], [1.35, 0.0786], [1.4, 0.0611], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0175], [1.75, 0.0137], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
@@ -393,12 +396,13 @@ def _bw_wmed(vals, ws):
     return pr[-1][0]
 
 
-def _bw_text(bw):
-    """agent band: the derivation's words for a centred reference set (empty without one)."""
+def _bw_text(bw, clip=(0.5, 2.0)):
+    """agent band: the derivation's words for a centred reference set (empty without one); clip: the quantity factor's
+    range (agent qslope)."""
     if not bw:
         return ""
-    sc = ("; those of other bands scaled by (this quantity / its quantity) ^ %.2f, within x0.5 to x2"
-          % bw["beta"]) if bw.get("beta") is not None else ""
+    sc = ("; those of other bands scaled by (this quantity / its quantity) ^ %.2f, within x%g to x%g"
+          % (bw["beta"], clip[0], clip[1])) if bw.get("beta") is not None else ""
     if bw.get("mode") == "union":
         return ("; with the projects just across the quantity band's edge, within x%.2f of this quantity%s"
                 % (float(bw["F"]), sc))
@@ -3462,6 +3466,9 @@ class ProductionEngine:
         qadj = pk.endswith("_other_band")
         beta = t.get("close_beta") or 0.0
         bw = t.get("band_window") or None      # agent band: BAND_WINDOW, the per-letting rule below
+        qn_ = t.get("qslope") or {}            # agent qslope: the quantity factor's range for this line
+        cl_c = tuple(qn_["clip"]) if "close" in (qn_.get("clip_paths") or ()) else (0.5, 2.0)
+        cl_b = tuple(qn_["clip"]) if "bw" in (qn_.get("clip_paths") or ()) else (0.5, 2.0)
         if bw:
             qadj = False
         wts = []
@@ -3503,13 +3510,13 @@ class ProductionEngine:
                     if E._sm_class(s_t, s_o, sm_tol):
                         f *= (s_t / s_o) ** smn["k"]
                 if qadj and e["quantity"] and q0 > 0:
-                    f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** beta))
+                    f *= min(cl_c[1], max(cl_c[0], (q0 / e["quantity"]) ** beta))
                 if bw:                          # agent band: the set centred on this quantity
                     bwt = _bw_take(bw, key, e, q0)
                     if bwt is None:
                         continue
                     if bwt[0]:
-                        f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** bw["beta"]))
+                        f *= min(cl_b[1], max(cl_b[0], (q0 / e["quantity"]) ** bw["beta"]))
                     wts.append(bwt[1])
                 vals.append(e["median_unit"] * f)
                 if (e["key"], y) not in seen:
@@ -3552,7 +3559,7 @@ class ProductionEngine:
                         if bwt is None:
                             continue
                         if bwt[0]:
-                            f_a *= min(2.0, max(0.5, (q0 / e["quantity"]) ** bw["beta"]))
+                            f_a *= min(cl_b[1], max(cl_b[0], (q0 / e["quantity"]) ** bw["beta"]))
                         wa.append(bwt[1])
                     va.append(e["median_unit"] * f_a)
             p_all = ((_bw_wmed(va, wa) if (bw and bw.get("mode") == "weight")
@@ -3589,9 +3596,9 @@ class ProductionEngine:
                 money(tp or 0), unit, n_let, "" if n_let == 1 else "s", what,
                 100 * (t.get("close_jmin") or 0), span or "?", to_year,
                 ("; from other quantity bands, each scaled by (this quantity / "
-                 "its quantity) ^ %.2f, within x0.5 to x2" % beta) + (
+                 "its quantity) ^ %.2f, within x%g to x%g" % (beta, cl_c[0], cl_c[1])) + (
                     " (only the projects whose quantity is within x%g of the one "
-                    "nearest to this line's)" % obn["factor"] if obn else "") if qadj else _bw_text(bw),
+                    "nearest to this line's)" % obn["factor"] if obn else "") if qadj else _bw_text(bw, cl_b),
                 money(tp or 0), unit, tail))
         rc_on = cr.get("w") is not None and bool(p_all)
         # with both blends (a thin city line under CITY_RECENT) the recent
@@ -3692,6 +3699,8 @@ class ProductionEngine:
         used = set(t.get("semantic_lets") or [])
         beta = t.get("semantic_beta")
         qadj = beta is not None
+        qn_ = t.get("semantic_qslope") or {}   # agent qslope: the quantity factor's range for this line
+        cl_s = tuple(qn_["clip"]) if "sem" in (qn_.get("clip_paths") or ()) else (0.5, 2.0)
         q0 = _f(it.get("quantity"), 0.0) or 0.0
         esc_cache, vals, ents, seen = {}, [], [], set()
         # agent linetail (LINETAIL sem_balance): each description counts once
@@ -3709,7 +3718,7 @@ class ProductionEngine:
                     esc_cache[y] = (ee or {}).get("factor") or 1.0
                 f = esc_cache[y]
                 if qadj and e["quantity"] and q0 > 0:
-                    f *= min(2.0, max(0.5, (q0 / e["quantity"]) ** beta))
+                    f *= min(cl_s[1], max(cl_s[0], (q0 / e["quantity"]) ** beta))
                 vals.append(e["median_unit"] * f)
                 if (e["key"], y, c) not in seen:
                     seen.add((e["key"], y, c))
@@ -3750,7 +3759,7 @@ class ProductionEngine:
                 "project's" if n_let == 1 else "projects'", thr,
                 len(cells) or 0, named or "?", span or "?", to_year,
                 ("; each scaled by (this quantity / its quantity) ^ %.2f, within "
-                 "x0.5 to x2" % beta) if qadj else "",
+                 "x%g to x%g" % (beta, cl_s[0], cl_s[1])) if qadj else "",
                 money(tp or 0), unit, tail))
         if bal:
             derivation = derivation.replace(

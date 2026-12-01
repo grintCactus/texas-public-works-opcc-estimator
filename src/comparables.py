@@ -256,7 +256,8 @@ def prepare(rows, avail, market, clean, never, min_items, E=None):
                 nonls += q * u
             lines.append({"iid": iid, "unit": un, "q": q, "u": u,
                           "rm": removal_only(dn), "ls": isls, "el": el,
-                          "dn": dn})                 # agent txshare: the item's words
+                          "dn": dn,                  # agent txshare: the item's words
+                          "fam": fam})               # agent qslope: its family (the family slope)
             if SIZE_MATCH:                        # agent size
                 lines[-1]["sz"] = DESC_SIZE.get(dn)
         low = d["bt"][next(iter(d["win"]))]
