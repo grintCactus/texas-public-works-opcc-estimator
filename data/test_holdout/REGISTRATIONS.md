@@ -583,3 +583,49 @@ Run `handoff/scratchpad/prospective_test/out/live_20261201_063018/` (`score_live
 
 - **Registered comparison (DFW).** Local's median abs ln 0.234 is not larger than live's 0.245, and its P80 under-rate (50%) is not higher than live's (56%): batches 4-12 count as helping on unseen DFW lettings, a weak result: letting by letting the live version is closer on 10 of 16. On lettings dated 2026-06-01 or later (8 DFW; no look-ahead advantage for live): local 0.154 against 0.189, P80 under 2 against 3, local closer on 3 of 8.
 - **Reading.** Batches 4-12 help clearly out of region (Houston city / county: abs ln 0.280 against 0.356, closer on 30 of 43; utility districts 0.710 against 0.925) and about even on DFW. The DFW P80 under-rate of about half is shared by both versions: it is not caused by batches 4-12.
+
+### Registration 10: the same local estimator on test batch 2, its first opening (registered 2026-12-01 15:19 CST, before any letting of batch 2 was priced)
+
+The owner, 2026-12-01 14:36 (in Chinese): "take the new material dug up from last night until now and run it through the estimating model". Batch 1 (`prospective_2026-12/`, last night's harvest) is not opened again: its population, re-counted without pricing anything, is the same 117 lettings Registration 8 priced with this same estimator, so Registration 8's per-letting results stand for it and are pooled with batch 2's in a report-only view.
+
+Files at registration: production `src/estimate_low_bid.py` 35eaee62d4a1513278311dd357d2f227, `ui/engine_production.py` 2b9bd4ab21d1e1a3083b3a2711ff8575, `data/clean/estimator_calibration.csv` dedc65f1b644995be0b37efe36781044 (local commit 7cb90fd; unchanged since Registration 8); scorer `handoff/scratchpad/prospective_test/score_prospective.py` 9807b5a09be60c1ae253de1ebd57dd9e (unchanged), its batch-2 driver `handoff/scratchpad/prospective_test_w2/score_w2.py` 6f6f5967eb49bd17690b17430bf42f32, region rule `summarize_w2.py` 4a7c50126e785ea1d822a094fed7dfaa, LJA reader `lja_extract.py` 497c9f4309822b8b1feafacfce76ee46 (fixed 2026-12-01 ~13:48: a tab whose item pages name a bidder missing from page 1 is left out instead of crashing the run), `out/lja_panel.csv` c56f293f8ef918d85e03a53b4b4e2366 (601 LJA tabs, 272 kept).
+
+#### What is tested
+The estimator as installed on 2026-12-01 (local commit 7cb90fd), exactly as in Registration 8: every letting priced as the web page prices a new job (`ENGINE.estimate`, market municipal, tables as of the bid date), the winner's bid-form lines as the schedule, owner-set allowances at face value, both bidder counts (the tab's, and "auto").
+
+#### Population (fixed now)
+Every letting of `data/test_holdout/prospective_2026-12_wave2/` (harvest of 2026-12-01 06:49-14:30 CST: waves 2-7) that its private parse (`handoff/scratchpad/prospective_test_w2/parse_root`, the production parser; LJA Engineering tabs through `lja_extract.py`, kept only when the arithmetic closes; agenda packets through the tab pages cut out of them) reads as a construction schedule with one winner, at least 2 bidders and at least 3 lines, bid date 2024-01-01 or later. Region by `summarize_w2.py`: DFW, Houston, or "other" (an owner that names neither area; reported apart, in neither region). At registration (counted from the parse, no price looked at): 408 lettings: DFW 111 (production parser 95, LJA reader 16), Houston 289 (production parser 43, LJA reader 246), other 8 (LJA reader; owner in neither area or not established). Skipped before pricing: bid date before 2024 or none 139, no single winner 107, not construction 45.
+
+The not-useful files of the harvest were deleted at the owner's instruction (2026-12-01 14:33-15:03) before this registration; only files with no population letting were removed (checked: 407 before and after). 43 files that had finished staging after the last store were deleted by mistake as leftovers and re-fetched from their recorded URLs with matching md5 (`handoff/scratchpad/cleanup_2026-12-01/deleted_in_error.csv`); 42 were then stored (one is the same file as a packet deleted as not useful), which is why the population is 408.
+
+#### Measures (as Registration 8)
+For both bidder counts, on the lines the estimate covers (priced and owner-set; the rest out of both sides, its share of the low bid reported): P50 median ratio and median |ln| error against the actual low bid, mean |ln|; P70 and P80 under-rate; median P80 overshoot; the engineer's estimate where the tab prints one covering at least 90% of those lines (its error on the same lines, ours, how often ours is closer). By region and by reader within a region. Report only: the share of lettings with P80 / low bid inside the owner's band [1.00, 1.13]; DFW lettings where the estimate covers at least 80% of the low bid's dollars.
+
+#### What would confirm (DFW, the tab's bidder count; the criteria of Registration 8 unchanged)
+1. P80 under-rate at most 20%.
+2. P50 median |ln| error at most 0.25.
+3. Where at least 10 DFW lettings print an engineer's estimate: our P50 median |ln| error not worse than the engineers' by more than 0.03.
+All that apply must hold. With about 111 DFW lettings the P80 under-rate's 90% interval is about +/-6-8 points.
+Houston: reported (city / county and utility districts apart), no pass or fail.
+
+#### Not allowed
+Tuning anything, choosing between variants, changing the population or the measures after seeing results. Algorithm iteration is stopped (owner, 2026-12-01): no change to the estimator follows from this result. The opening is logged by `score_w2.py` in `data/test_holdout/access_log.csv` before anything is priced.
+
+### Result of registration 10 (2026-12-01 15:30 CST, first opening of test batch 2): CONFIRMED on DFW
+
+Run `handoff/scratchpad/prospective_test_w2/out/confirm_20261201_151946/` (lettings.csv, summary.json, report.md; `score_w2.py` 6f6f5967eb49bd17690b17430bf42f32; 616 s; 0 engine errors). All 408 population lettings priced; 10 had no covered line (DFW 6, Houston 4), so 398 enter the measures.
+
+| group (bidders = the tab's count) | n | P50 / low, median | median abs ln | P70 under | P80 under (90% interval) | P80 median overshoot | P80 inside [1.00, 1.13] |
+|---|---|---|---|---|---|---|---|
+| DFW | 105 | 1.151 | 0.210 | 20% | 7 of 105 = 7% (4-12%) | +50% | 10% |
+| DFW, production parser | 89 | 1.108 | 0.201 | 24% | 8% (4-14%) | +43% | 11% |
+| DFW, utility districts (LJA reader) | 16 | 1.522 | 0.420 | 0% | 0% (0-14%) | +98% | 0% |
+| Houston, city / county | 41 | 1.393 | 0.368 | 10% | 7% (3-17%) | +81% | 0% |
+| Houston, utility districts (LJA reader) | 244 | 1.926 | 0.707 | 11% | 9% (6-12%) | +151% | 2% |
+| other (owner in neither area) | 8 | 1.842 | 0.730 | 38% | 25% | +140% | 12% |
+| DFW + Houston | 390 | 1.685 | 0.573 | 14% | 8% (6-11%) | +119% | 4% |
+
+- **Criteria (DFW, the tab's count).** (1) P80 under-rate at most 20%: 7 of 105 = 7%, holds. (2) P50 median abs ln at most 0.25: 0.210, holds. (3) Engineer's estimate: 7 DFW lettings print one (fewer than 10), does not apply (report: engineers' median abs ln 0.284, ours 0.138 on the same 7, ours closer on 5). **Confirmed.** The page's "auto" bidder count gives the same picture (0.205; P80 under 7%).
+- **Report only.** The owner's band: P80 inside [1.00, 1.13] on 10% of DFW lettings; the estimate is safe but high on this batch (P50 15% above the low bid at the median, P80 a median 50% above it). DFW lettings the estimate covers for at least 80% of the low bid's dollars (79): P50 / low 1.192, abs ln 0.220, P80 under 4%. Two cities give 32 of the 105 DFW lettings (Sherman 19: 1.113, abs ln 0.253, P80 under 3; Weatherford 13: 1.349, 0.299, 0); without them (73): 1.142, 0.200, P80 under 4 (5%). Houston city / county against its engineers (7 lettings): engineers 1.945 (abs ln 0.665), ours 0.056, ours closer on 5.
+- **Both batches pooled (report only; batch 1 = Registration 8's per-letting results, same estimator).** DFW 121: P50 / low 1.132, abs ln 0.219, P80 under 15 of 121 = 12% (8-18%), band 9%. The batches differ: batch 1's 16 DFW lettings (11 of them 2026; Arlington, Aubrey, Celina, Frisco) came in low (0.852, P80 under 50%), batch 2's 105 (2024-2026; many small cities, 32 from Sherman and Weatherford) come in high (1.151, 7%).
+- **Reading.** On 105 unseen DFW lettings the P80 promise holds (7% under, against at most 20%) and the P50 errs 21% at the median, but the estimate leans high, so the owner's target band is hit on only one letting in ten. Houston needs a regional level, as in batch 1 (city / county about 0.7x of ours; utility-district developer tabs about 0.5x). No change to the estimator follows (algorithm iteration is stopped).
