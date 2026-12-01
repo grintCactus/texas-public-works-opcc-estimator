@@ -15,6 +15,20 @@
 		-Server
 	}
 
+	# Access log (the owner, 2026-11-30): every request with the visitor's
+	# address (remote_ip), time, method, path, status and browser, one JSON
+	# line each, in the caddy_data volume so it survives restarts and
+	# redeploys; 10 files of 10 MiB, kept 90 days. Read it on the server
+	# with: docker exec opcc-caddy-1 cat /data/access.log
+	log {
+		output file /data/access.log {
+			roll_size 10MiB
+			roll_keep 10
+			roll_keep_for 2160h
+		}
+		format json
+	}
+
 	# Caddy sets X-Forwarded-For to the client address (and ignores one a
 	# client sends); the app reads it with BIDEST_TRUSTED_PROXIES=1
 	reverse_proxy app:7860
