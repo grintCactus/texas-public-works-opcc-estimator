@@ -510,3 +510,48 @@ This descriptive replay cannot confirm an adoption decision.
 
 - **Reading.** (1) B's P80 under share is at most 20% in both modes (19.2%, 17.3%): holds. (2) B's T1 is not significantly worse: its interval lies below 0 in both modes. PASS: batch 4 stays as installed.
 - **Margins, report only.** The actual-mode floor holds by one letting (11 of 52 would be 21.2%). On the 2024+ subset (34 lettings) B's actual-mode under share is 7 of 34 = 20.6%, as A's; T1 improves there too (−0.0130 actual, −0.0128 pre-bid), not significantly. Without the 10 lettings the owner saw on 2026-11-29, B's actual-mode share is 9 of 42 = 21.4% (A 23.8%) and T1 still improves significantly. A itself was above 20% on this set in both modes.
+
+### Registration 8: the estimator of 2026-12-01 on the prospective set (approved by the owner 2026-12-01 05:40 CST, before the set was opened)
+
+The owner, 2026-12-01 05:40: (in Chinese) "run the test directly, let me see how our best system does; run only these newly harvested ones". The draft below was approved as written. Files at registration: `score_prospective.py` 9807b5a09be60c1ae253de1ebd57dd9e, `lja_extract.py` 82658be9367e4ec304a303db0ee70a65, `out/lja_panel.csv` 22a7fd9ea3dc842a7ba12e3527adff22; production `src/estimate_low_bid.py` 35eaee62d4a1513278311dd357d2f227, `ui/engine_production.py` 2b9bd4ab21d1e1a3083b3a2711ff8575, `data/clean/estimator_calibration.csv` dedc65f1b644995be0b37efe36781044 (commit 7cb90fd).
+
+Drafted 2026-12-01 about 04:00 CST, before any letting of `data/test_holdout/prospective_2026-12/` was priced.
+
+#### What is tested
+The estimator as installed on 2026-12-01: local commit 7cb90fd (batches 4-12 on rounds 30-31), `src/estimate_low_bid.py` 35eaee62d4a1513278311dd357d2f227, `ui/engine_production.py` 2b9bd4ab21d1e1a3083b3a2711ff8575, published tables of the batch-12 re-fit (`estimator_calibration.csv` dedc65f1...). Priced exactly as the web page prices a new job, by `handoff/scratchpad/prospective_test/score_prospective.py` (its docstring states every rule; md5 9807b5a09be60c1ae253de1ebd57dd9e at hand-over).
+
+#### Population (fixed now)
+Every letting of the prospective set that the private parse (`handoff/scratchpad/prospective_test/parse_root`, the production parser) reads as a construction schedule with one winner, at least 2 bidders and at least 3 lines, bid date 2024-01-01 or later. DFW and greater Houston are reported apart; Houston lies outside the price history's region, so its regional price level shows up as bias. The LJA Engineering tabs (Houston-area utility districts) are read by the test-only reader `lja_extract.py` (md5 82658be9367e4ec304a303db0ee70a65; kept only when the arithmetic closes; 55 of 69) instead of the production parser. At hand-over the population is 117 lettings: DFW 16, Houston 101 (55 of them from the LJA reader). A letting the parser cannot read, or that has no single winner, is reported as unscored with its reason, never dropped silently. No letting is added or removed after results are seen.
+
+#### Measures
+For both bidder counts (the tab's own count; the page's "auto", the count a user would have before bidding), on the lines the estimate covers (priced and owner-set; not-covered and unpriced lines out of both sides, with their share of the low bid reported):
+- P50: median ratio and median |ln| error against the actual low bid; mean |ln| (the T1 form).
+- P70 and P80: share of lettings whose low bid is above them (under-rate); median P80 overshoot.
+- Engineer's estimate, where the tab prints one covering at least 90% of those lines: its median ratio and |ln| error on the same lines; ours on the same lettings; how often ours is closer.
+- Every measure also by reader within a region (production parser, LJA reader).
+
+#### What would confirm (DFW, the tab's bidder count); proposed numbers for the owner to set
+1. P80 under-rate at most 20% (the page promises about one job in seven above P80: 0.131 in the back-test).
+2. P50 median |ln| error at most 0.25 (the page's back-test figure for city lettings is 0.172).
+3. Where at least 10 lettings print an engineer's estimate: our P50 median |ln| error not worse than the engineers' by more than 0.03. (At hand-over only 3 DFW files print one, so this criterion will likely not apply to DFW.)
+
+With 16 DFW lettings the P80 under-rate's 90% interval is about +/-15 points: a result inside the criteria is a weak confirmation, one outside it a warning, not a verdict.
+Houston: reported, no pass or fail (a transfer check).
+
+#### Not allowed
+Choosing between variants, tuning any constant, changing the population or the measures after seeing results. The opening is logged by the script itself (`--confirm`) in `data/test_holdout/access_log.csv` before anything is scored.
+
+### Result of registration 8 (2026-12-01 05:46 CST, first opening of the prospective set; NOT CONFIRMED on DFW)
+
+Run `handoff/scratchpad/prospective_test/out/confirm_20261201_054018/` (lettings.csv, summary.json, report.md). 113 of the 117 population lettings priced (4 had no covered line); skipped before pricing: no single winner 35, not construction 13, before 2024 3, under 3 lines 1.
+
+| group (bidders = the tab's count) | n | P50 / low, median | median abs ln | P70 under | P80 under (90% interval) | P80 median overshoot |
+|---|---|---|---|---|---|---|
+| DFW | 16 | 0.852 | 0.234 | 56% | 50% (31-69%) | +2% |
+| Houston, city / county (production parser) | 43 | 1.207 | 0.280 | 21% | 14% | +57% |
+| Houston, utility districts (LJA reader) | 54 | 1.967 | 0.710 | 13% | 11% | +156% |
+| all | 113 | 1.405 | 0.478 | 22% | 18% (13-24%) | +83% |
+
+- **Criteria (DFW).** (1) P80 under-rate at most 20%: 8 of 16 = 50%, FAILS. (2) P50 median |ln| error at most 0.25: 0.234, holds. (3) Engineer's estimate: only 3 DFW lettings print one (and the Frisco Legacy Dr EE column is misread by the production parser, EE / low 236), so it does not apply. **Not confirmed.** The page's 13% P80 promise does not hold on these 16 new DFW lettings; the 'auto' bidder count gives the same picture (P80 under 50%).
+- **Report only (not part of the decision).** DFW lettings where the estimate covers at least 80% of the low bid's dollars (11, ordinary unit-price civil work): P50 / low 0.92, median abs ln 0.12, P80 under 4 of 11; the 5 others (water well, pump station and ground storage tank, lift station, tank recommendation, screening wall: covered 13-82%) all fall under P80. Houston city / county against the engineers on the 11 lettings that print an estimate: engineers' median ratio 1.475 (abs ln 0.389), ours 0.280, ours closer on 8 of 11. Houston utility-district tabs (developer subdivision work): ours about 2x the low bid; the worst letting (Silverthorne detention and grading, 223,554 CY of pond excavation at $1.00 / CY and hauling at $1.60 / CY against our $59.56 and $27.26) is read correctly: a market the DFW public-works history does not contain.
+- **Reading.** On new DFW civil lettings the P50 is close (12% median error where it covers the job) but runs low (0.85-0.92), so P80 is not conservative enough out of sample; facility and specialty jobs (wells, pumps, tanks) are the weak spot. Houston needs a regional level (city / county about 0.8x of ours; utility-district developer work about 0.5x). Small sample: 16 DFW lettings.
