@@ -771,6 +771,22 @@ TXTAIL = dict(TXTAIL_SETTINGS)   # ON since the install (agent txtail, TxDOT onl
 QSLOPE_SETTINGS = {'cut': 'all', 'family': True, 'min_items': 5, 'markets': ('municipal', 'txdot'), 'wide': {'clip': (0.25, 4.0), 'se': 0.03, 'paths': ('close', 'bw', 'sem')}, 'by_market': {'municipal': {'family': False, 'wide': None}}}
 QSLOPE = dict(QSLOPE_SETTINGS)   # ON (agent qslope Q3_TX on TxDOT, batch 7; the city's Q1 by_market, agent cityql QL_S, batch 8; local; None = off)
 _QS_LINE = {"family": None}   # agent qslope: the family of the line item_market_price is pricing
+
+# AGENT PIPECURVE (batch 9, handoff/scratchpad/p50fix/agent_pipecurve/PREREGISTRATION.md): a forward-fitted pipe
+# price curve (PipeCurve) for the pipe lines of the listed markets that state a diameter (the parser's size_in, as
+# SIZE_MATCH reads it).  mode "tier": a line without a same-item close match (token_close*) is priced from the curve
+# (price key pipe_curve, its own tier "pipe" in TIER_FACTORS); "blend": a thin same-item price (n < n_thin), a
+# semantic, loose-word or cell price is blended in logs with the curve, the weights from the forward error
+# variances the fit gives at the tables' date; "bound": such a price more than `factor` away from the curve takes
+# the curve (price key pipe_curve_bound).  Only the outermost item_market_price call acts (the thin blends'
+# partners are unchanged).  production_b() runs with it off.  None = off.
+PIPE_CURVE_SETTINGS = {"markets": ("municipal",),
+                       "families": ("water_pipe", "sanitary_pipe", "storm_pipe", "encasement", "pipe_bursting"),
+                       "units": ("LF",), "dmin": 2.0, "dmax": 144.0, "min_obs": 200, "min_fam": 30,
+                       "k_group": 10.0, "s2_floor": 0.01, "mode": "tier", "factor": 2.0, "n_thin": 5}
+PIPE_CURVE = dict(PIPE_CURVE_SETTINGS, **{'mode': 'bound', 'factor': 2.0, 'install_only': True, 'nominal': True, 'rcp_min': 12.0})   # agent pipecurve: ON
+_PC_DEPTH = [0]
+_PC_CLOSE = ("token_close", "token_close_other_band")
 _LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
            ("dip", r"\b(?:dip|d\.i\.p|ductile\s*iron|di\s+(?:pipe|water|class|cl|awwa|c151|line|main)|c151)\b"),
            ("pvc", r"\b(?:pvc|c900|c905|sdr\s*\d+|dr\s*\d+)\b"),
@@ -1917,9 +1933,12 @@ def production_b():
     cmp_mod.CMP_BETA_ALL = ()                     # agent cityql
     old_cl = (g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"])
     g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = None, False   # agent citylevel
+    old_pc = g["PIPE_CURVE"]
+    g["PIPE_CURVE"] = None                        # agent pipecurve
     try:
         yield
     finally:
+        g["PIPE_CURVE"] = old_pc
         g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = old_cl
         g["WIDTH_RULE"] = old_wr
         g["QSLOPE"] = old_qs
@@ -2285,6 +2304,9 @@ class Tables:
                              if MUNI_TXDOT_LEVEL else None)
         # agent citylevel: the municipal / TxDOT level over every letting (read at a date by AsOfSource)
         self.city_level = CityLevelRatio(pool_c, avail) if CITY_LEVEL else None
+        # agent pipecurve: the pipe price curve over every letting (read at a date by AsOfSource / the pass)
+        self.pipe_curve = (PipeCurve(pool_c, sizes_c, avail)
+                           if (PIPE_CURVE and sizes_c is not None) else None)
         return self
 
     # -- the basis check, run rather than asserted in a comment -------------
@@ -3809,9 +3831,294 @@ def _cl_apply(tab, out, family, c):
                           fct))
 
 
+# agent pipecurve addendum 1 (PREREGISTRATION_ADDENDUM1.md): "install_only" -- the curve prices pipe INSTALLATION;
+# a line or history observation of the encasement / pipe_bursting families, or naming inspection or other work on an
+# existing pipe, lining or bursting, or a casing / encasement, is left out (the bare word "line" names a pipe and is
+# not in the list).  "nominal" -- the size the curve reads must be a stated nominal diameter: an inch size the
+# description states (not a fraction, not followed by thick / thk / wall), and >= rcp_min for storm pipe or RCP.
+_PC_WORK_RX = re.compile(r"\b(?:tv|televis\w*|cctv|video\w*|inspect\w*|clean\w*|flush\w*|test\w*|cipp|"
+                         r"cured\s*-?\s*in\s*-?\s*place|(?:re)?lin(?:ing|er|ers)|re-?line\w*|slip\s*-?\s*lin\w*|"
+                         r"burst\w*|pipeburst\w*|abandon\w*|plug\w*|grout\w*|fill\w*|remov\w*|casing\w*|encase\w*)\b")
+_PC_NOT_INSTALL_FAMS = ("encasement", "pipe_bursting")
+_PC_SIZE_RX = re.compile(r"(?<![\d/.])(\d+(?:\.\d+)?)\s*-?\s*(?:inches|inch|in\b|\")(?!\s*-?\s*(?:thick|thk|wall))")
+
+
+def _pc_install(family, description):
+    """agent pipecurve addendum 1 ("install_only"): True for a pipe installation description."""
+    if family in _PC_NOT_INSTALL_FAMS:
+        return False
+    return not _PC_WORK_RX.search((description or "").lower())
+
+
+def _pc_nominal(family, description, size_in, rcp_min=12.0):
+    """agent pipecurve addendum 1 ("nominal"): True when size_in is a nominal diameter the description states."""
+    if size_in is None:
+        return False
+    st = [float(m) for m in _PC_SIZE_RX.findall((description or "").lower())]
+    if not any(abs(size_in - x) <= 1e-6 for x in st):
+        return False
+    if (family == "storm_pipe" or "rcp" in _lt_mats(description)) and size_in < float(rcp_min):
+        return False
+    return True
+
+
+def _pc_guards_ok(cf, family, description, size_in):
+    """agent pipecurve addendum 1: both guards as the settings cf turn them on (none on: True)."""
+    if cf.get("install_only") and not _pc_install(family, description):
+        return False
+    if cf.get("nominal") and not _pc_nominal(family, description, size_in, cf.get("rcp_min", 12.0)):
+        return False
+    return True
+
+
+def _pc_group(family, description):
+    """agent pipecurve: (family, stated pipe material, stated installation method) of a description; the material
+    is LINETAIL's table (_LT_MAT): one stated material, "multi" for several, "none"; the method item_tokens.method."""
+    m_ = _lt_mats(description)
+    mat = sorted(m_)[0] if len(m_) == 1 else ("multi" if m_ else "none")
+    return (family, mat, item_tokens.method(description) or "none")
+
+
+class PipeCurve:
+    """agent pipecurve (PIPE_CURVE): ln(unit price per LF) of a pipe line = a family intercept + a family slope x
+    ln(diameter) + one quantity slope x ln(quantity) + a municipal level + the shrunk offset of its (family, stated
+    material, stated method) group, fitted by least squares on the eligible history rows of BOTH markets.  One
+    observation per (letting, description, unit): the median of its bidders' unit prices, their median quantity and
+    median size_in (the parser's diameter, as SIZE_MATCH reads it), escalated from its year to the bid year exactly as
+    a tier escalates a reference (escalation(tab, year, to_year, market): the line's market arm at the tables' date).
+    fit() reads only the lettings available strictly before the tables' date D (the published tables: every dated
+    letting) and is memoised per (D, bid year, market).  Removal-only and abandon-only descriptions are not pipe
+    work and stay out (and are never priced from the curve).  Group offset = sum of its residuals / (n + k_group).
+    Variances by family (forward, from the same rows): s2_res = the residual variance after the offsets, s2_let =
+    the pooled variance of one description's residuals across its lettings (descriptions seen in >= 2 lettings; the
+    all-family value when a family has < 10 degrees of freedom), s2_item = max(s2_res - s2_let, s2_floor)."""
+
+    def __init__(self, rows, sizes, avail, cfg=None):
+        cf = dict(cfg or PIPE_CURVE or PIPE_CURVE_SETTINGS)
+        self.cfg = cf
+        self.fams = tuple(cf.get("families", ()))
+        self.units = tuple(cf.get("units", ("LF",)))
+        self.lo, self.hi = float(cf.get("dmin", 2.0)), float(cf.get("dmax", 144.0))
+        g = {}
+        for r, s_ in zip(rows, sizes):
+            mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr = r
+            if fam not in self.fams or un not in self.units or s_ is None or not (self.lo <= s_ <= self.hi):
+                continue
+            if q is None or q <= 0 or not u or u <= 0 or not dn:
+                continue
+            k = (pk, dn, un)
+            x = g.get(k)
+            if x is None:
+                if item_tokens.removal_only(dn) or item_tokens.abandon_only(dn):
+                    continue
+                x = g[k] = [mk, collections.Counter(), [], [], [], yr]
+            x[1][fam] += 1
+            x[2].append(u)
+            x[3].append(q)
+            x[4].append(s_)
+        obs = []
+        for (pk, dn, un), (mk, fc, us, qs, ss, yr) in g.items():
+            y_ = _year(yr)
+            if y_ is None:
+                continue
+            fam = sorted(fc.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+            if not _pc_guards_ok(cf, fam, dn, statistics.median(ss)):
+                continue                          # agent pipecurve addendum 1
+            obs.append((avail.get(pk, NEVER), pk, dn, fam, _pc_group(fam, dn), mk == "municipal",
+                        math.log(statistics.median(us)), math.log(statistics.median(qs)),
+                        math.log(statistics.median(ss)), y_))
+        obs.sort(key=lambda o: (o[0], o[1], o[2]))
+        self.obs = obs
+        self.dates = [o[0] for o in obs]
+        self.memo = {}
+
+    def fit(self, tab, D, to_year, market):
+        import numpy as _np
+        D = D or NEVER
+        key = (D, str(to_year), market)
+        if key in self.memo:
+            return self.memo[key]
+        cf = self.cfg
+        L = bisect.bisect_left(self.dates, D)
+        fy = {}
+        use = []
+        for o in self.obs[:L]:
+            y_ = o[9]
+            if y_ not in fy:
+                esc = escalation(tab, y_, to_year, market) if to_year else None
+                fy[y_] = math.log(esc["factor"]) if (esc and esc.get("factor")) else None
+            if fy[y_] is not None:
+                use.append(o)
+        cnt = collections.Counter(o[3] for o in use)
+        fams = [f for f in self.fams if cnt[f] >= int(cf.get("min_fam", 30))]
+        fs_ = set(fams)
+        use = [o for o in use if o[3] in fs_]
+        if not fams or len(use) < int(cf.get("min_obs", 200)):
+            self.memo[key] = None
+            return None
+        fi = {f: i for i, f in enumerate(fams)}
+        nf = len(fams)
+        A = _np.zeros((len(use), 2 * nf + 2))
+        y = _np.empty(len(use))
+        for i, o in enumerate(use):
+            j = fi[o[3]]
+            A[i, j] = 1.0
+            A[i, nf + j] = o[8]
+            A[i, 2 * nf] = o[7]
+            A[i, 2 * nf + 1] = 1.0 if o[5] else 0.0
+            y[i] = o[6] + fy[o[9]]
+        beta = _np.linalg.lstsq(A, y, rcond=None)[0]
+        res = y - A @ beta
+        k = float(cf.get("k_group", 10.0))
+        gs, gn = collections.defaultdict(float), collections.Counter()
+        for o, r_ in zip(use, res):
+            gs[o[4]] += float(r_)
+            gn[o[4]] += 1
+        off = {g_: gs[g_] / (gn[g_] + k) for g_ in gn}
+        r2, nr = collections.defaultdict(float), collections.Counter()
+        byd = collections.defaultdict(list)
+        lets = collections.defaultdict(set)
+        for o, r_ in zip(use, res):
+            rr = float(r_) - off[o[4]]
+            r2[o[3]] += rr * rr
+            nr[o[3]] += 1
+            byd[(o[3], o[2])].append(rr)
+            lets[o[3]].add(o[1])
+        ln_, ld_ = collections.defaultdict(float), collections.Counter()
+        for (f, dn), v in byd.items():
+            if len(v) >= 2:
+                m_ = sum(v) / len(v)
+                ln_[f] += sum((x - m_) ** 2 for x in v)
+                ld_[f] += len(v) - 1
+        all_l = (sum(ln_.values()) / sum(ld_.values())) if sum(ld_.values()) else None
+        fl = float(cf.get("s2_floor", 0.01))
+        s2 = {}
+        for f in fams:
+            s2r = r2[f] / nr[f]
+            s2l = ln_[f] / ld_[f] if ld_[f] >= 10 else all_l
+            if s2l is None:
+                s2l = s2r / 2.0
+            s2[f] = (s2r, s2l, max(s2r - s2l, fl))
+        F = {"beta": [float(x) for x in beta], "fi": fi, "nf": nf, "off": off, "gn": dict(gn), "s2": s2,
+             "n": len(use), "n_fam": dict(cnt), "lets": {f: len(v) for f, v in lets.items()}, "cut": D}
+        self.memo[key] = F
+        return F
+
+    def in_scope(self, family, unit, quantity, size_in, description):
+        if family not in self.fams or unit not in self.units:
+            return False
+        if size_in is None or not (self.lo <= size_in <= self.hi) or not quantity or quantity <= 0:
+            return False
+        if not description or item_tokens.removal_only(description) or item_tokens.abandon_only(description):
+            return False
+        return _pc_guards_ok(self.cfg, family, description, size_in)   # agent pipecurve addendum 1
+
+    def price(self, tab, family, unit, quantity, size_in, description, to_year, market):
+        """(price per unit, info) from the curve at the tables' date, or None (out of scope, or too little
+        history)."""
+        if not self.in_scope(family, unit, quantity, size_in, description):
+            return None
+        F = self.fit(tab, getattr(tab, "D", None) or NEVER, to_year, market)
+        if F is None or family not in F["fi"]:
+            return None
+        b, nf, j = F["beta"], F["nf"], F["fi"][family]
+        g_ = _pc_group(family, description)
+        muni = (market or "").strip().lower() == "municipal"
+        d_ = F["off"].get(g_, 0.0)
+        lp = (b[j] + b[nf + j] * math.log(size_in) + b[2 * nf] * math.log(quantity)
+              + (b[2 * nf + 1] if muni else 0.0) + d_)
+        s2r, s2l, s2i = F["s2"][family]
+        return math.exp(lp), {"a": b[j], "b_diam": b[nf + j], "c_qty": b[2 * nf], "muni": b[2 * nf + 1],
+                              "group": list(g_), "offset": d_, "n_group": F["gn"].get(g_, 0),
+                              "n_obs": F["n"], "n_family": F["n_fam"].get(family, 0),
+                              "lettings_family": F["lets"].get(family, 0), "size_in": size_in,
+                              "s2_res": s2r, "s2_let": s2l, "s2_item": s2i, "cut": F["cut"]}
+
+
+def _pc_apply(tab, out, family, unit, quantity, size_in, description, to_year, market):
+    """agent pipecurve (PIPE_CURVE): the curve's use on the outermost price of a pipe line (out, in place)."""
+    cf = PIPE_CURVE
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal",)):
+        return
+    pc = getattr(tab, "pipe_curve", None)
+    if pc is None:
+        return
+    r = pc.price(tab, family, unit, quantity, size_in, description, to_year, market)
+    if r is None:
+        return
+    pcv, info = r
+    pk = out.get("price_key") or ""
+    p0 = out.get("price")
+    n = int(out.get("n_projects") or 0)
+    nthin = int(cf.get("n_thin", 5))
+    mode = cf.get("mode", "tier")
+    close = pk in _PC_CLOSE and bool(p0)
+    info.update({"curve_price": pcv, "tier_key": pk or None, "tier_price": p0, "tier_n": n, "mode": mode})
+    if mode == "tier":
+        if close:
+            return                                # a same-item close match keeps its price
+        out["price"] = pcv
+        out["price_key"] = "pipe_curve"
+        out["usable"] = "yes"
+        out["n_projects"] = info["lettings_family"]
+        out["vintage_year"] = None
+        out["pipe_curve"] = info
+        out["why"].append("PIPE_CURVE: no same-item close match; priced from the pipe price curve (%s, %g in, "
+                          "%d earlier observations): %.2f%s" % (
+                              "/".join(info["group"]), size_in, info["n_obs"], pcv,
+                              (" (the %s price was %.2f)" % (pk, p0)) if p0 else ""))
+        return
+    if not p0 or p0 <= 0:
+        return
+    if close and n >= nthin:
+        return                                    # a deep same-item match keeps its price
+    if mode == "blend":
+        s2l, s2i = info["s2_let"], info["s2_item"]
+        nn = max(n, 1)
+        v_t = (s2l / nn) if (close and n < nthin) else (s2i + s2l / nn)
+        w = s2i / (s2i + v_t)                     # the tier price's weight (inverse variances)
+        out["price"] = math.exp(w * math.log(p0) + (1.0 - w) * math.log(pcv))
+        info["w_tier"] = w
+        out["pipe_curve"] = info
+        out["why"].append("PIPE_CURVE: blended with the pipe price curve %.2f (%s, %g in), weight %.2f on the %s "
+                          "price %.2f" % (pcv, "/".join(info["group"]), size_in, w, pk, p0))
+        return
+    if mode == "bound":
+        fac = float(cf.get("factor", 2.0))
+        if abs(math.log(p0 / pcv)) > math.log(fac):
+            out["price"] = pcv
+            out["price_key"] = "pipe_curve_bound"
+            out["usable"] = "yes"
+            out["pipe_curve"] = info
+            out["why"].append("PIPE_CURVE: the %s price %.2f is more than x%g away from the pipe price curve %.2f "
+                              "(%s, %g in); the curve's price is used" % (pk, p0, fac, pcv,
+                                                                          "/".join(info["group"]), size_in))
+        return
+
+
 def item_market_price(tab, family, unit, quantity, size_bucket="",
                       to_year=None, market="municipal",
                       description="", size_in=None, bid_date=None):
+    """agent pipecurve: _item_market_price_cl (the tiers, CITY_LEVEL); under PIPE_CURVE the outermost call's price
+    of a pipe line goes through _pc_apply (recursive calls of the thin blends and the semantic gate are left
+    alone)."""
+    if not PIPE_CURVE:
+        return _item_market_price_cl(tab, family, unit, quantity, size_bucket, to_year, market, description,
+                                     size_in, bid_date=bid_date)
+    _PC_DEPTH[0] += 1
+    try:
+        out = _item_market_price_cl(tab, family, unit, quantity, size_bucket, to_year, market, description,
+                                    size_in, bid_date=bid_date)
+    finally:
+        _PC_DEPTH[0] -= 1
+    if _PC_DEPTH[0] == 0:
+        _pc_apply(tab, out, family, unit, quantity, _f(size_in), description, to_year, market)
+    return out
+
+
+def _item_market_price_cl(tab, family, unit, quantity, size_bucket="",
+                          to_year=None, market="municipal",
+                          description="", size_in=None, bid_date=None):
     """agent citylevel: _item_market_price0 (the tiers); for a municipal line under CITY_LEVEL or
     CITY_LEVEL_RECORD the TxDOT share of the lettings behind its price goes into the trace ("city_level"), and
     under CITY_LEVEL the outermost call (not a thin blend's classic price) multiplies the price by R ** s."""
@@ -5895,6 +6202,8 @@ class _ForwardDiscount:
 def tier_of(price_key):
     """Round 31: the pricing tier of a line's price key."""
     pk = price_key or ""
+    if pk.startswith("pipe_curve"):                     # agent pipecurve
+        return "pipe"
     if pk.startswith("semantic_close") and SEM_ORDER:     # agent semorder
         return SEM_ORDER.get("close_tier", "sem")
     if pk.startswith("semantic"):
@@ -6376,6 +6685,8 @@ class AsOfSource:
             self.tok_sz, _ = _sm_sizes(pool, sizes, pool_c, sizes_c)
         self.kinds = _forward_kinds(self.cells, avail)
         self.kinds_m, _ = muni_forward_kinds(pool_c, avail)
+        self.pipe_curve = (PipeCurve(pool_c, sizes_c, avail)
+                           if (PIPE_CURVE and sizes_c is not None) else None)   # agent pipecurve
         # CITY_RECENT (agent cityrb): the municipal lettings, for its scope "muni"
         self.muni_lets = frozenset(r[1] for r in pool if r[0] == "municipal")
         self.sem_kind = None
@@ -6440,6 +6751,7 @@ class AsOfSource:
                            if MUNI_TXDOT_LEVEL else None)
         ft.city_level = (getattr(tab, "city_level", None)
                          if CITY_LEVEL else None)   # agent citylevel
+        ft.pipe_curve = self.pipe_curve            # agent pipecurve (None when off)
         ft.calib = tab.calib
         ft.as_of = D
         return ft
@@ -6887,6 +7199,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     ml13 = (MarketLevel(cells, {r[1]: r[0] for r in pool}, avail)
             if (MUNI_TXDOT_LEVEL or fitted is not None) else None)
     cl7 = CityLevelRatio(pool_c, avail) if CITY_LEVEL else None   # agent citylevel
+    pc9 = (PipeCurve(pool_c, sizes_c, avail)
+           if (PIPE_CURVE and sizes_c is not None) else None)     # agent pipecurve
     pools = comparables_pools(pool, avail)
     t1 = T1State(pool, avail) if TXDOT_C4D1 else None
     kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
@@ -7008,6 +7322,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.muni_lets = muni_lets             # CITY_RECENT (agent cityrb)
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
             ft.city_level = cl7                  # agent citylevel (None when off)
+            ft.pipe_curve = pc9                  # agent pipecurve (None when off)
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
             cov["not_covered"] += 1
@@ -9365,6 +9680,96 @@ def _selftest():
              round(math.log(0.6) / math.log(10.0), 6), (), ("municipal",)))
     finally:
         comparables.CMP_BETA_ALL = old49
+
+
+    # 50. PIPE_CURVE (agent pipecurve, batch 9): the forward pipe price curve recovers a noise-free curve (diameter
+    #     slope, quantity slope, municipal level) from lettings before the tables' date only; tier / blend / bound on
+    #     the outermost price; out of scope: removal, no size, another family, TxDOT; production B clears it
+    rows50, sz50, av50 = [], [], {}
+    for i50 in range(120):
+        for fam50, k50 in (("water_pipe", 1.0), ("storm_pipe", 0.9)):
+            s50_ = (8.0, 12.0, 24.0)[i50 % 3]
+            q50 = (50.0, 400.0, 2000.0)[(i50 // 3) % 3]
+            mk50 = "municipal" if i50 % 2 else "txdot"
+            pk50 = "P%s%d" % (fam50[0], i50)
+            av50[pk50] = "2024-%02d-01" % (1 + i50 % 12)
+            u50 = 10.0 * s50_ ** k50 * q50 ** -0.1 * (1.2 if mk50 == "municipal" else 1.0)
+            for b50 in ("A", "B"):
+                rows50.append((mk50, pk50, fam50, "LF", "", q50, u50, b50 == "A", b50,
+                               "%g in %s pvc" % (s50_, fam50.replace("_", " ")), "", "2024"))
+                sz50.append(s50_)
+    av50["LATE"] = "2026-06-01"
+    rows50.append(("municipal", "LATE", "water_pipe", "LF", "", 100.0, 9999.0, True, "A", "16 in water pipe pvc", "", "2026"))
+    sz50.append(16.0)
+    old50 = globals()["PIPE_CURVE"]
+    try:
+        globals()["PIPE_CURVE"] = dict(PIPE_CURVE_SETTINGS)
+        pc50 = PipeCurve(rows50, sz50, av50)
+        t50 = Tables.__new__(Tables)
+        t50.index = {"Municipal": {str(y): 100.0 for y in range(2020, 2027)},
+                     "TxDOT": {str(y): 100.0 for y in range(2020, 2027)},
+                     "_default": {str(y): 100.0 for y in range(2020, 2027)}}
+        t50.D, t50.pipe_curve = "2026-01-01", pc50
+        r50 = pc50.price(t50, "water_pipe", "LF", 100.0, 16.0, "16 in water pipe pvc", "2026", "municipal")
+        want50 = 10.0 * 16.0 * 100.0 ** -0.1 * 1.2
+        early50 = PipeCurve(rows50, sz50, av50).fit(t50, "2024-03-15", "2026", "municipal")
+        oos50 = [pc50.in_scope(*a_) for a_ in (("water_pipe", "LF", 100.0, 16.0, "remove 16 in water pipe"),
+                                               ("water_pipe", "LF", 100.0, None, "16 in water pipe"),
+                                               ("seeding_sod", "LF", 100.0, 16.0, "16 in sod"),
+                                               ("water_pipe", "SY", 100.0, 16.0, "16 in water pipe"))]
+        cv50 = r50[0]
+        res50 = []
+        for mode50, pk50, p50_, n50 in (("tier", "semantic_same", 50.0, 2), ("tier", "token_close", 50.0, 2),
+                                        ("tier", None, None, 0), ("blend", "semantic_same", 50.0, 2),
+                                        ("blend", "token_close", 50.0, 9), ("bound", "semantic_same", cv50 * 3.0, 2),
+                                        ("bound", "semantic_same", cv50 * 1.5, 2)):
+            globals()["PIPE_CURVE"] = dict(PIPE_CURVE_SETTINGS, mode=mode50)
+            o50 = {"price": p50_, "price_key": pk50, "n_projects": n50, "why": []}
+            _pc_apply(t50, o50, "water_pipe", "LF", 100.0, 16.0, "16 in water pipe pvc", "2026", "municipal")
+            res50.append((o50["price_key"], round(o50["price"], 6) if o50["price"] else None))
+        o50 = {"price": 50.0, "price_key": "semantic_same", "n_projects": 2, "why": []}
+        globals()["PIPE_CURVE"] = dict(PIPE_CURVE_SETTINGS)
+        _pc_apply(t50, o50, "water_pipe", "LF", 100.0, 16.0, "16 in water pipe pvc", "2026", "txdot")
+        with production_b():
+            pb50 = globals()["PIPE_CURVE"]
+        chk("50 pipe curve: the noise-free curve (16 in, 100 LF, a city line); slopes and level; a fit before the "
+            "data has none; out of scope; tier / blend / bound; TxDOT untouched; production B clears it",
+            (round(cv50, 6), round(r50[1]["b_diam"], 6), round(r50[1]["c_qty"], 6), round(r50[1]["muni"], 6),
+             r50[1]["n_obs"], early50 is None, oos50, res50, (o50["price_key"], o50["price"]), pb50),
+            (round(want50, 6), 1.0, -0.1, round(math.log(1.2), 6), 240, True,
+             [False, False, False, False],
+             [("pipe_curve", round(want50, 6)), ("token_close", 50.0), ("pipe_curve", round(want50, 6)),
+              ("semantic_same", round(math.sqrt(50.0 * want50), 6)), ("token_close", 50.0),
+              ("pipe_curve_bound", round(want50, 6)), ("semantic_same", round(want50 * 1.5, 6))],
+             ("semantic_same", 50.0), None))
+    finally:
+        globals()["PIPE_CURVE"] = old50
+
+
+    # 51. PIPE_CURVE addendum 1 (agent pipecurve): "install_only" leaves out encasement / bursting and descriptions of
+    #     inspection or other work on an existing pipe or a casing; "nominal" leaves out a size the description does
+    #     not state as a diameter (a fraction, a thickness) and storm / RCP below 12 in; both act on the fit and the
+    #     scope, and with neither set nothing changes
+    g51 = [(_pc_install(f_, d_), _pc_nominal(f_, d_, s_, 12.0)) for f_, d_, s_ in (
+        ("sanitary_pipe", "tv 15 in sanitary sewer", 15.0),
+        ("encasement", "1/2 in thick 30 in steel encasement for carrier pipe", 2.0),
+        ("storm_pipe", "8 in drainage pipe rcp class iii", 8.0),
+        ("encasement", "60 inchx3/8 in steel casing by bore", 8.0),
+        ("water_pipe", "8 in pvc water line c900", 8.0),
+        ("storm_pipe", "36 in rcp class iii", 36.0),
+        ("water_pipe", "12 in water line in casing pipe", 12.0))]
+    n51 = [len(PipeCurve(rows50, sz50, av50, cfg=dict(PIPE_CURVE_SETTINGS, **o_)).obs)
+           for o_ in ({}, {"install_only": True}, {"install_only": True, "nominal": True, "rcp_min": 12.0})]
+    pc51 = PipeCurve(rows50, sz50, av50, cfg=dict(PIPE_CURVE_SETTINGS, install_only=True, nominal=True))
+    sc51 = (pc51.in_scope("water_pipe", "LF", 100.0, 16.0, "tv 16 in water pipe"),
+            pc51.in_scope("water_pipe", "LF", 100.0, 16.0, "16 in water pipe pvc"),
+            pc51.in_scope("storm_pipe", "LF", 100.0, 8.0, "8 in storm pipe pvc"),
+            pc50.in_scope("storm_pipe", "LF", 100.0, 8.0, "8 in storm pipe pvc"))
+    chk("51 pipe curve guards: installation only, nominal diameter; the fit (observations: off, install only, both) "
+        "and the scope; off changes nothing",
+        (g51, n51, sc51),
+        ([(False, True), (False, False), (True, False), (False, False), (True, True), (True, True), (False, True)],
+         [241, 241, 201], (False, True, False, True)))
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

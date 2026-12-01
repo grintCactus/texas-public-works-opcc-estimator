@@ -81,9 +81,11 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 8, 2026-11-30, p50fix/agent_cityql/fwd/fwd_QL_S_ef.json
-#: (= the installed code's own run p50fix/batch8/fwd/fwd_QLS_installed_ef.json; figures in
-#: p50fix/batch8/score/acc_for_ui_QLS_ef.json) -- city lines: the market quantity slope refitted
+#: expected discount): batch 9, 2026-11-30, p50fix/agent_pipecurve/fwd/fwd_PB_AB_ef.json
+#: (= the installed code's own run p50fix/batch9/fwd/fwd_PBAB_installed_ef.json; figures in
+#: p50fix/batch9/score/acc_for_ui_PBAB_ef.json) -- city pipe installation lines bounded by a
+#: forward diameter curve (a price more than 2x off the curve takes the curve); on top of
+#: batch 8 -- city lines: the market quantity slope refitted
 #: on every earlier letting, and a municipal / TxDOT level ratio by family on the same-item
 #: tiers in proportion to the TxDOT share of the line's references; on top of batch 7 --
 #: TxDOT within-item quantity slopes by item
@@ -103,14 +105,14 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
-                  "lettings": 236, "p50_median_error": 0.169,
-                  "p80_under": 0.123, "median_overshoot": 0.394,
-                  "as_of": "2026-11-30 (expected bidders; batches 4-8 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "lettings": 236, "p50_median_error": 0.172,
+                  "p80_under": 0.127, "median_overshoot": 0.390,
+                  "as_of": "2026-11-30 (expected bidders; batches 4-9 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.137,
               "p80_under": 0.138, "median_overshoot": 0.298,
-              "as_of": "2026-11-30 (expected bidders; batches 4-8 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "as_of": "2026-11-30 (expected bidders; batches 4-9 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -119,7 +121,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7712], [0.85, 0.6864], [0.9, 0.6017], [0.95, 0.5085], [1.0, 0.4195], [1.05, 0.3305], [1.1, 0.2754], [1.15, 0.2161], [1.2, 0.1822], [1.25, 0.1441], [1.3, 0.1144], [1.35, 0.089], [1.4, 0.0678], [1.45, 0.0636], [1.5, 0.0593], [1.55, 0.0551], [1.6, 0.0551], [1.65, 0.0508], [1.7, 0.0508], [1.75, 0.0424], [1.8, 0.0424], [1.85, 0.0339], [1.9, 0.0254], [1.95, 0.0212], [2.0, 0.0212]],
+    "municipal": [[0.8, 0.7754], [0.85, 0.6907], [0.9, 0.6059], [0.95, 0.5127], [1.0, 0.4195], [1.05, 0.3305], [1.1, 0.2797], [1.15, 0.2203], [1.2, 0.1864], [1.25, 0.1441], [1.3, 0.1186], [1.35, 0.0932], [1.4, 0.0678], [1.45, 0.0593], [1.5, 0.0551], [1.55, 0.0508], [1.6, 0.0508], [1.65, 0.0466], [1.7, 0.0466], [1.75, 0.0381], [1.8, 0.0381], [1.85, 0.0297], [1.9, 0.0212], [1.95, 0.0169], [2.0, 0.0169]],
     "txdot": [[0.8, 0.8292], [0.85, 0.7631], [0.9, 0.6796], [0.95, 0.5835], [1.0, 0.4863], [1.05, 0.4027], [1.1, 0.3042], [1.15, 0.2394], [1.2, 0.1721], [1.25, 0.1409], [1.3, 0.106], [1.35, 0.0786], [1.4, 0.0611], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0175], [1.75, 0.0137], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -430,6 +432,32 @@ def _later_note(later, undated):
         return None
     return ("The price also uses %s: the price tables hold every public bid, "
             "including bids after a past bid date." % " and ".join(parts))
+
+
+def _pc_words(pc_):
+    """agent pipecurve: a pipe curve group in plain words ("PVC, open cut")."""
+    g = pc_.get("group") or ["", "none", "none"]
+    mat = {"rcp": "reinforced concrete", "dip": "ductile iron", "pvc": "PVC", "hdpe": "HDPE", "steel": "steel",
+           "frp": "fiberglass", "cmp": "corrugated metal", "vcp": "vitrified clay", "cip": "cast iron",
+           "multi": "more than one material", "none": "material not stated"}.get(g[1], g[1])
+    meth = {"trenchless": "trenchless", "open": "open cut", "none": "method not stated"}.get(g[2], g[2])
+    return "%s %s, %s" % (str(g[0]).replace("_", " "), mat, meth)
+
+
+def _pc_key_words(pk):
+    """agent pipecurve: the tier a price came from, in plain words."""
+    pk = pk or ""
+    if pk.startswith("semantic"):
+        return "items with the same meaning"
+    if pk.startswith("token_close"):
+        return "the same item"
+    if pk.startswith("token_near"):
+        return "closely similar items"
+    if pk.startswith("token"):
+        return "similarly worded items"
+    if pk.startswith("f1"):
+        return "the nearest size of this item"
+    return "this kind of item"
 
 
 def plain_why(s):
@@ -2535,6 +2563,13 @@ class ProductionEngine:
             basis = ("Mobilization as a share of the rest of the job "
                      "(%.1f%%, as on TxDOT jobs)"
                      % (100 * (t.get("mobilization_ratio") or 0)))
+        elif pk in ("pipe_curve", "pipe_curve_bound"):   # agent pipecurve (PIPE_CURVE)
+            pc_ = t.get("pipe_curve") or {}
+            basis = ("Priced from a pipe price curve (%g-inch %s; fitted on %s earlier pipe prices)"
+                     % (pc_.get("size_in") or 0, _pc_words(pc_), pc_.get("n_obs") or "the"))
+            if pk == "pipe_curve_bound":
+                basis += " · the matched price was more than %g× away from it" % (
+                    (_E().PIPE_CURVE or {}).get("factor") or 2.0)
         elif pk in ("job_share", "job_share_blend"):   # agent txshare (JOB_SHARE)
             js_ = t.get("job_share") or {}
             basis = ("Priced as a share of this job (%.2f%% of it, as on %s earlier TxDOT jobs%s)"
@@ -2545,6 +2580,8 @@ class ProductionEngine:
         else:
             first = (t.get("why") or ["no reference cell"])[0]
             basis = "Your price: the model does not price this line (%s)" % plain_why(first)
+        if (t.get("pipe_curve") or {}).get("mode") == "blend" and pk not in ("pipe_curve", "pipe_curve_bound"):
+            basis += " · blended with a pipe price curve"      # agent pipecurve
         u = str(t.get("usable") or "")
         if status == "priced":
             if u == "unclassified":
@@ -3190,6 +3227,58 @@ class ProductionEngine:
         return result
 
     def _references_for(self, i, q, items, cls, r, to_year, target):
+        """agent pipecurve (PIPE_CURVE "blend"): a line blended with the pipe price curve is reproduced at its
+        matched price (_references_for1, with CITY_LEVEL's step when it applies), then the blend step is shown and the
+        line's own price restored.  Any other line: _references_for1."""
+        t = r["trace"][i]
+        pc_ = t.get("pipe_curve") or {}
+        p = t.get("price")
+        if pc_.get("mode") != "blend" or not p or not pc_.get("tier_price"):
+            return self._references_for1(i, q, items, cls, r, to_year, target)
+        r0 = dict(r)
+        r0["trace"] = list(r["trace"])
+        t0_ = dict(t, price=pc_["tier_price"])
+        t0_.pop("pipe_curve", None)
+        r0["trace"][i] = t0_
+        x = self._references_for1(i, q, items, cls, r0, to_year, target)
+        if x.get("derivation") is None:
+            return x
+        el = r.get("expected_low")
+        tot = r.get("market_total") or 0.0
+        fx = r.get("fixed_total") or 0.0
+        s50 = (el - fx) / tot if (el is not None and tot > 0) else None
+        unit = items[i].get("unit") or ""
+        money = (lambda v: "${:,.2f}".format(v))
+
+        def tail(v):
+            return (" At the P50 level the line is ×%.4f of that (the "
+                    "competition discount, the comparables blend and the "
+                    "centring, spread over the lines): %s/%s."
+                    % (s50, money(v * s50), unit)) if s50 else ""
+        w_ = pc_.get("w_tier") or 0.0
+        step = (" Then blended in log terms with a pipe price curve (%g-inch %s, %s earlier pipe prices of cities "
+                "and TxDOT): %s/%s at weight %.2f, the matched price at %.2f (weights from how widely each kind of "
+                "price has varied in earlier bids) = %s/%s at market level." % (
+                    pc_.get("size_in") or 0, _pc_words(pc_), pc_.get("n_obs") or "the",
+                    money(pc_.get("curve_price") or 0.0), unit, 1.0 - w_, w_, money(p), unit))
+        d = x["derivation"]
+        t0 = tail(pc_["tier_price"])
+        if t0 and d.endswith(t0):
+            d = d[:-len(t0)]
+        x["derivation"] = d + step + tail(p)
+        x["market_unit_price"] = p
+        x["p50_unit_price"] = (p * s50) if s50 else None
+        rep_ = x.get("reproduced")
+        if rep_:
+            rep_ = dict(rep_)
+            if rep_.get("price"):
+                rep_["price"] = math.exp(w_ * math.log(rep_["price"]) + (1.0 - w_) * math.log(pc_["curve_price"]))
+            rep_["trace_price"] = p
+            x["reproduced"] = rep_
+        x["pipe_curve"] = {"curve_price": pc_.get("curve_price"), "w_tier": w_}
+        return x
+
+    def _references_for1(self, i, q, items, cls, r, to_year, target):
         """agent citylevel (CITY_LEVEL): a city line whose price carries the
         municipal / TxDOT level factor (trace "city_level") is reproduced from
         its references at the price before the factor (_references_for0,
@@ -3311,6 +3400,23 @@ class ProductionEngine:
                    (" Blended with the usual unit price %s at weight %.2f on the share."
                     % (money(js_.get("unit_price_tiers") or 0), js_.get("w") or 0))
                    if pk == "job_share_blend" else "", tail)))
+        if pk in ("pipe_curve", "pipe_curve_bound"):    # agent pipecurve (PIPE_CURVE)
+            pc_ = t.get("pipe_curve") or {}
+            fac_ = (_E().PIPE_CURVE or {}).get("factor") or 2.0
+            return dict(base, special="pipe_curve", text=(
+                "Priced from a pipe price curve: %s earlier pipe prices of cities and TxDOT (one per project and "
+                "item: the median bid, escalated from its year to %s) give ln(price per LF) = %.4f + %.4f × "
+                "ln(%g in) %+.4f × ln(%g %s) + %.4f (a city line) %+.4f (%s, %d prices) = %s/%s at market level.%s%s"
+                % (pc_.get("n_obs") or "the", to_year, pc_.get("a") or 0.0, pc_.get("b_diam") or 0.0,
+                   pc_.get("size_in") or 0, pc_.get("c_qty") or 0.0, _f(it.get("quantity"), 0.0) or 0.0, unit,
+                   (pc_.get("muni") or 0.0) if market == "municipal" else 0.0, pc_.get("offset") or 0.0,
+                   _pc_words(pc_), pc_.get("n_group") or 0, money(t["price"]), unit,
+                   (" The matched price, %s/%s (%s), was more than %g× away from the curve." % (
+                       money(pc_.get("tier_price") or 0.0), unit, _pc_key_words(pc_.get("tier_key")), fac_))
+                   if pk == "pipe_curve_bound" else
+                   (" No earlier project bid this same item; the curve replaces the price from %s, %s/%s." % (
+                       _pc_key_words(pc_.get("tier_key")), money(pc_.get("tier_price")), unit))
+                   if pc_.get("tier_price") else " No earlier project bid this same item.", tail)))
         if pk == "removal_typical_line":
             return dict(base, special="typical_line", text=(
                 "Removal-only line with no removal history: priced at this "
