@@ -716,7 +716,7 @@ LINETAIL = dict(LINETAIL_SETTINGS)   # ON since the install (agent linetail, loc
 # = ln p = w ln p_share + (1 - w) ln p_unit, w = v_u / (v_u + v_s); "cmp": V2's comparables transfer a share item
 # as each comparable's own share of its rest.  None = off.  B80 (production_b) turns it off.
 JOB_SHARE_SETTINGS = {'markets': ('txdot',), 'sel_min': 30, 'class_min': 20, 'edges': (1000000.0, 3000000.0, 10000000.0, 30000000.0), 'classes': True, 'blend': 'ivw', 'cmp': 'tiers'}
-JOB_SHARE = None   # OFF (batch-5 stack; dict(JOB_SHARE_SETTINGS) turns agent txshare's SHBL on)
+JOB_SHARE = dict(JOB_SHARE_SETTINGS)   # ON (agent share2 SHBL_WS, batch 6, local; None = off)
 # AGENT TXTAIL (handoff/scratchpad/p50fix/agent_txtail/PREREGISTRATION.md): TxDOT line fixes.  None = production.
 # Options (each for TXTAIL["markets"] only, default ("txdot",)):
 #   ob_near F: a line the same-item / similar-item tiers price from OTHER quantity bands (price key
@@ -789,6 +789,11 @@ P70_RULE = dict(P70_RULE_SETTINGS)   # ON (agent p70's W730, city only; local)
 # "p80" / "p70": {market: {"sig": ..., "src": "B" | "own"}} (src: whose ratios set the P80 offsets).
 WIDTH_RULE_SETTINGS = {'p80': {'txdot': {'sig': 'WS', 'src': 'B'}}, 'p70': {'txdot': {'sig': 'WS'}}, 'ncls': 3, 'K': 40.0, 'min_class': 10}
 WIDTH_RULE = dict(WIDTH_RULE_SETTINGS)   # ON (agent width; local)
+# agent share2 (batch 6, local): the price keys WIDTH_RULE's WS reads as same-item evidence.  A JOB_SHARE line
+# ("job_share_blend": the item's close-match unit price blended with the same item's own share of the job;
+# "job_share": the item's own share alone) counts as same-item, as the token_close line it replaces.  Without
+# JOB_SHARE no line carries a job_share key, so WS is unchanged.
+WS_SAME_KEYS = ("token_close", "job_share")
 _ELIG_MEMO = {}
 
 
@@ -1582,7 +1587,12 @@ class JobShare:
         return m
 
     def share(self, it, D=None, rest=None):
-        """{"share", "n", "n_used", "scope", "class", "v_s", "v_u", "w"} of a share item at D, else None."""
+        """{"share", "n", "n_used", "scope", "class", "v_s", "v_u", "w"} of a share item at D, else None.
+        agent share2 (batch 6): cfg "wvar": "class" -> v_s (and so the blend weight w) is the variance of ln s
+        over the earlier lettings of the schedule's own size class when that class holds >= class_min of them
+        (else the pooled one, as before); cfg "csel": True -> None unless the schedule's size class holds
+        >= class_min of the item's earlier lettings and ln s varies less there than the unit price (v_u): the
+        selection test read in the job's own size class (otherwise the line keeps its unit price)."""
         m = self.sel(it, D)
         if m is None:
             return None
@@ -1596,11 +1606,15 @@ class JobShare:
             if c >= 0:
                 vc = [x for x, cc in zip(h["ls"][:ks], h["cls"][:ks]) if cc == c]
                 if len(vc) >= self.cfg.get("class_min", 20):
-                    sv = (math.exp(statistics.median(vc)), len(vc), "class")
+                    sv = (math.exp(statistics.median(vc)), len(vc), "class", statistics.variance(vc))
             if sv is None:
-                sv = (math.exp(statistics.median(h["ls"][:ks])), ks, "all")
+                sv = (math.exp(statistics.median(h["ls"][:ks])), ks, "all", None)
             self.memo_s[key] = sv
         vs, vu = m
+        if self.cfg.get("csel") and (sv[2] != "class" or sv[3] >= vu):   # agent share2: not a share item in
+            return None                                     # this size class (too thin, or not steadier)
+        if self.cfg.get("wvar") == "class" and sv[3] is not None:   # agent share2: the class's own variance
+            vs = sv[3]
         return {"share": sv[0], "n": ks, "n_used": sv[1], "scope": sv[2],
                 "class": c, "v_s": vs, "v_u": vu, "w": vu / (vu + vs)}
 
@@ -4041,9 +4055,14 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
         S0_ = sum(rest_)
         if grp_ and S0_ > 0:
             inf_ = {k: js_.share(k, D_t1, S0_) for k in grp_}
+            # agent share2 ("csel"): a selected item without a share in its own size class keeps its unit price
+            # and its amount joins the job's base (0 under SHBL, where every selected item has a share)
+            A0_ = sum(trace[i_]["price"] * q_ for k, v in inf_.items() if not v for i_, q_ in grp_[k]
+                      if trace[i_].get("price"))
             inf_ = {k: v for k, v in inf_.items() if v}
             ssum_ = sum(v["share"] for v in inf_.values())
             if inf_ and ssum_ < 0.5:
+                S0_ = S0_ + A0_
                 T_ = S0_ / (1.0 - ssum_)
                 bl_ = JOB_SHARE.get("blend") == "ivw"
                 for k, v in inf_.items():
@@ -6105,7 +6124,7 @@ def _width_signals(lines, cmp_, n_comps, bid_part):
           if (n_comps and cmp_ and cmp_ > 0 and bid_part and bid_part > 0) else None)
     return {"D": d_,
             "NE": (tot * tot / sum(x * x for x, _ in a)) if tot > 0 else None,
-            "WS": (sum(x for x, k in a if not k.startswith("token_close")) / tot) if tot > 0 else None,
+            "WS": (sum(x for x, k in a if not k.startswith(WS_SAME_KEYS)) / tot) if tot > 0 else None,
             "Z": math.log(tot) if tot > 0 else None}
 
 
@@ -7385,6 +7404,31 @@ def _selftest():
          len(m13c), len(_width_columns(""))), (0.1, -0.2, "", 0.5, "", 18, 18))
     chk("13c width classes: few lines the weakest",
         [_width_cls1("NE", x_, [3.0, 6.0], 3) for x_ in (2.0, 3.0, 4.0, 9.0)], [2, 2, 1, 0])
+    # 13d agent share2: WS reads a JOB_SHARE line as same-item; JobShare's class variance and class selection
+    l13d = l13c + [[None] * 6 + [200.0, None, None, None, "job_share_blend", False, True]]
+    chk("13d width signals: a JOB_SHARE line is same-item evidence",
+        round(_width_signals(l13d, 121.0, 5, 110.0)["WS"], 6), round(400.0 / 1200.0, 6))
+    js13 = JobShare.__new__(JobShare)
+    js13.edges, js13.memo, js13.memo_s = (1e6,), {}, {}
+    js13.sel = (lambda it_, D_=None: (0.5, 2.0))
+    l13s = [math.log(0.02), math.log(0.08)] * 15 + [math.log(0.01)] * 5
+    js13.items = {("x", "MO"): {"d": ["%04d-01-01" % (1990 + i_) for i_ in range(35)], "ls": l13s,
+                                "cls": [0] * 30 + [1] * 5}}
+    js13.cfg = {"classes": True, "class_min": 20}
+    a13 = js13.share(("x", "MO"), None, 5e5)
+    b13 = js13.share(("x", "MO"), None, 5e6)
+    js13.cfg, js13.memo_s = {"classes": True, "class_min": 20, "wvar": "class"}, {}
+    c13 = js13.share(("x", "MO"), None, 5e5)
+    js13.cfg, js13.memo_s = {"classes": True, "class_min": 20, "wvar": "class", "csel": True}, {}
+    d13 = (js13.share(("x", "MO"), None, 5e6), js13.share(("x", "MO"), None, 5e5)["scope"])
+    js13.sel = (lambda it_, D_=None: (0.3, 0.4))
+    chk("13d job share: class share, pooled weight (SHBL)",
+        (round(a13["share"], 6), a13["scope"], round(a13["w"], 6), b13["scope"], round(b13["w"], 6)),
+        (0.04, "class", 0.8, "all", 0.8))
+    chk("13d job share: the class's own variance in the weight (wvar)",
+        round(c13["w"], 6), round(2.0 / (2.0 + statistics.variance(l13s[:30])), 6))
+    chk("13d job share: a share item in its size class only when deep and steady enough (csel)",
+        d13 + (js13.share(("x", "MO"), None, 5e5),), (None, "class", None))
 
     # 14 a year past the index's last row is carried flat -- never priced
     #    at its vintage with the escalation silently dropped -- and said so
