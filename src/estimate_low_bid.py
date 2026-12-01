@@ -785,6 +785,11 @@ PIPE_CURVE_SETTINGS = {"markets": ("municipal",),
                        "units": ("LF",), "dmin": 2.0, "dmax": 144.0, "min_obs": 200, "min_fam": 30,
                        "k_group": 10.0, "s2_floor": 0.01, "mode": "tier", "factor": 2.0, "n_thin": 5}
 PIPE_CURVE = dict(PIPE_CURVE_SETTINGS, **{'mode': 'bound', 'factor': 2.0, 'install_only': True, 'nominal': True, 'rcp_min': 12.0})   # agent pipecurve: ON
+SIZE_CURVE_SETTINGS = {"markets": ("municipal",),
+                       "families": ("manhole", "box_culvert", "asphalt_pavement", "flex_base", "subgrade_stab"),
+                       "min_fam": 30, "k_group": 10.0, "mode": "bound", "factor": 2.0, "n_thin": 5,
+                       "close": "thin"}
+SIZE_CURVE = dict(SIZE_CURVE_SETTINGS, **{'mode': 'bound', 'factor': 2.0, 'close': 'thin', 'families': ('manhole', 'box_culvert', 'asphalt_pavement', 'flex_base', 'subgrade_stab')})   # agent sizecurve SC5: ON
 _PC_DEPTH = [0]
 _PC_CLOSE = ("token_close", "token_close_other_band")
 _LT_MAT = (("rcp", r"\b(?:rcp|reinforced\s+concrete\s+(?:storm\s+)?pipe|reinforced\s+concrete\s+(?:class|cl)\b|rc\s+pipe)"),
@@ -1935,9 +1940,12 @@ def production_b():
     g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = None, False   # agent citylevel
     old_pc = g["PIPE_CURVE"]
     g["PIPE_CURVE"] = None                        # agent pipecurve
+    old_sc = g["SIZE_CURVE"]
+    g["SIZE_CURVE"] = None                        # agent sizecurve
     try:
         yield
     finally:
+        g["SIZE_CURVE"] = old_sc
         g["PIPE_CURVE"] = old_pc
         g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = old_cl
         g["WIDTH_RULE"] = old_wr
@@ -2307,6 +2315,8 @@ class Tables:
         # agent pipecurve: the pipe price curve over every letting (read at a date by AsOfSource / the pass)
         self.pipe_curve = (PipeCurve(pool_c, sizes_c, avail)
                            if (PIPE_CURVE and sizes_c is not None) else None)
+        # agent sizecurve: the size curves over every letting (read at a date by AsOfSource / the pass)
+        self.size_curve = SizeCurve(pool_c, avail) if SIZE_CURVE else None
         return self
 
     # -- the basis check, run rather than asserted in a comment -------------
@@ -4096,13 +4106,326 @@ def _pc_apply(tab, out, family, unit, quantity, size_in, description, to_year, m
         return
 
 
+# AGENT SIZECURVE (batch 10, handoff/scratchpad/p50fix/agent_sizecurve/PREREGISTRATION.md): the pipe bound's idea
+# (PIPE_CURVE, batch 9) for other city families whose price follows a STATED size.  SizeCurve fits, forward on the
+# eligible history rows of both markets and separately for each family, ln(unit price) = a + b ln(the stated size)
+# + c ln(quantity) + g [municipal] + the shrunk offset of the line's (family, kind) group.  The size is read from the
+# description by the family's reader (_SC_FAMS): "ft_diam" a manhole's stated diameter in feet (or a stated inch
+# diameter of 36 in or more, / 12); "valve" a valve's one stated inch size; "box" a single box culvert's one stated
+# span x rise in feet (size = span + rise); "thick" a pavement layer's one stated thickness in inches.  Installation
+# lines only (each family's work words leave a line, and its history, out), a stated nominal size only (none, an
+# ambiguous or an implausible reading leaves it out).  mode "bound": a city line of an in-scope family priced from a
+# thin same-item history (n < n_thin), the semantic tier, a loose word match or a cell, whose price is more than
+# `factor` away from the curve, takes the curve (price key size_curve_bound, its own tier "sizec" in TIER_FACTORS).
+# Only the outermost item_market_price call acts.  production_b() runs with it off.  None = off.
+_SC_NUM = r"(?<![\d/.])(\d+(?:\.\d+)?)"
+_SC_IN_RX = re.compile(_SC_NUM + r"\s*-?\s*(?:inches|inch|in\b|\"|'')(?!\s*-?\s*(?:wall|sch\b|schedule))")
+_SC_VAULT = re.compile(r"\b(?:vaults?|vlt|manholes?|mh|pit)\b")
+_SC_IN_DIAM_RX = re.compile(_SC_NUM + r"\s*-?\s*(?:inches|inch|in\b|\"|'')\s*-?\s*(?:i\.?d\.?\b|dia\w*|manhole|mh\b)")
+_SC_FT_DIA_RX = re.compile(_SC_NUM + r"\s*(?:'|ft\b\.?|foot\b|feet\b)?\s*-?\s*(?:i\.?d\.?\b|dia\b\.?|diam\w*)")
+_SC_FT_RX = re.compile(_SC_NUM + r"\s*(?:'|ft\b\.?|foot\b|feet\b)(?!\s*-?\s*(?:deep|depth|tall|high|vert\w*|vf\b|x\b|"
+                       r"x\d|by\b|of\s+depth|extra|additional|long|lf\b|wide|width|dia))")
+_SC_BOX_RX = re.compile(_SC_NUM + r"\s*(?:'|ft\b\.?|foot\b|feet\b)?\s*-?\s*(?:x|by)\s*-?\s*(\d+(?:\.\d+)?)\s*"
+                        r"(?:'|ft\b\.?|foot\b|feet\b)?(?!\s*-?\s*(?:in\b|inch|\"|\d))")
+_SC_BOX_WORD = re.compile(r"\b(?:box|rcb|cbc|mbc|rcbc|culv\w*)\b")
+_SC_BARRELS = re.compile(r"\b(?:double|dual|twin|triple|quad\w*|multi\w*|(?:[2-9]|two|three|four)\s*-?\s*"
+                         r"(?:barrel|bbl|cell|box)\w*)\b|^\s*\(?[2-9]\)?\s*-?\s*(?:@|at\b)?\s*\d+(?:\.\d+)?\s*"
+                         r"(?:'|ft\b\.?)?\s*-?\s*(?:x|by)\b|\b[2-9]\s*-\s*\d+\s*(?:'|ft\b\.?)?\s*x|"
+                         r"\b[2-9]\s+\d+(?:\.\d+)?\s*(?:'|ft\b\.?)?\s*x")
+# work on an existing item, or not the item's own installation (as PIPE_CURVE's addendum 1, without the casing words)
+_SC_WORK_RX = re.compile(r"\b(?:tv|televis\w*|cctv|video\w*|inspect\w*|clean\w*|flush\w*|test\w*|cipp|"
+                         r"cured\s*-?\s*in\s*-?\s*place|(?:re)?lin(?:ing|er|ers)|re-?line\w*|slip\s*-?\s*lin\w*|"
+                         r"burst\w*|abandon\w*|plug\w*|grout\w*|fill\w*|remov\w*|demo\w*|salvag\w*|relocat\w*|"
+                         r"adjust\w*|raise\w*|raising|reset\w*|rehab\w*|repair\w*|rebuild\w*|recondition\w*|"
+                         r"coat\w*|epoxy|seal\w*|patch\w*|temporary|temp\b|additional|extra|upsize\w*|modif\w*|"
+                         r"convert\w*|connect\w*|tie\s*-?\s*in|extension\w*|exten[dt]\w*|riser\w*|scarif\w*|remix\w*|"
+                         r"pulveriz\w*|reclaim\w*|reclamation|recycl\w*|replac\w*\s+(?:top|cone|lid|cover|frame|ring)\w*)\b")
+_SC_FAM_WORK = {
+    "manhole": re.compile(r"\b(?:valve\w*|vlv|cav|arv|air\s*(?:rel\w*|vac\w*|valve)|blow\s*-?\s*off\w*|meter\w*|vault\w*|"
+                          r"lids?|covers?\s+only|ring\s+and\s+cover|frames?\s+and\s+(?:lid|cover)s?\s+only|vent\w*|"
+                          r"cone\w*|chimney\w*|invert\w*|bench\w*|stub\w*|insert\w*|inflow|dish\w*|doghouse|"
+                          r"inlet\w*|junction|wye|depth\s+over|over\s+\d|vertical|vf\b|per\s+(?:vf|foot|ft))\b"),
+    "valve_hydrant": re.compile(r"\b(?:stack\w*|butt\s*-?\s*strap\w*|hydrant\w*|marker\w*|pad\w*|"
+                                r"operator\w*|actuat\w*|motor\w*|electric\w*|exercis\w*|key\w*|can\b|riser\w*|meter\w*|stem\w*)\b"),
+    "valve_assembly": re.compile(r"\b(?:stack\w*|hydrant\w*|marker\w*|pad\w*|operator\w*|actuat\w*|motor\w*|"
+                                 r"exercis\w*|meter\w*)\b"),
+    "box_culvert": re.compile(r"\b(?:head\s*-?\s*walls?|wing\s*-?\s*walls?|aprons?|collars?|safety\s+ends?|"
+                              r"end\s+treat\w*|toe\s*walls?|cut\s*-?\s*off|parapet\w*|transition\w*|junction\w*|"
+                              r"inlet\w*|outlet\w*|bridge\w*|wall\w*|slab\w*|joint\w*|plates?|"
+                              r"precast\s+(?:end|section)s?\s+only)\b"),
+    "asphalt_pavement": re.compile(r"\b(?:saw\w*|mill\w*|level\w*|joint\w*|crack\w*|curbs?|gutters?|sidewalks?|"
+                                   r"walks?|driveways?|drive\s+approach\w*|ramps?|trail\w*|path\w*|tack\w*|prime\w*|"
+                                   r"chip\w*|surface\s+treat\w*|slurry|fog|rejuv\w*|micro\w*|scrub\w*|wedge\w*)\b"),
+    "flex_base": re.compile(r"\b(?:saw\w*|mill\w*|level\w*|curbs?|gutters?|sidewalks?|walks?|driveways?|ramps?|"
+                            r"trail\w*|path\w*|shoulder\w*|reinforc\w*|edge\w*)\b"),
+    "subgrade_stab": re.compile(r"\b(?:saw\w*|mill\w*|level\w*|curbs?|gutters?|sidewalks?|walks?|driveways?|ramps?|"
+                                r"trail\w*|path\w*|shoulder\w*|reinforc\w*|edge\w*)\b"),
+}
+# a valve box (or its cover / pad) alone is not a valve installation; "gate valve and box" is
+_SC_VBOX = re.compile(r"\b(?:box|boxes|covers?|lids?)\b")
+_SC_VBOX_OK = re.compile(r"\b(?:valves?|vlvs?)(?:\s+assembl\w*)?\s+(?:and|&|w/|with|including|incl\.?|includes|plus)\s+(?:a\s+|the\s+)?"
+                         r"(?:valve\s+)?(?:box|boxes|cover)\b")
+_SC_FAMS = {"manhole": ("ft_diam", ("EA",), 3.0, 12.0),
+            "valve_hydrant": ("valve", ("EA",), 2.0, 72.0),
+            "valve_assembly": ("valve", ("EA",), 1.0, 48.0),
+            "box_culvert": ("box", ("LF",), 4.0, 40.0),
+            "asphalt_pavement": ("thick", ("SY",), 1.0, 12.0),
+            "flex_base": ("thick", ("SY",), 3.0, 24.0),
+            "subgrade_stab": ("thick", ("SY",), 4.0, 24.0)}
+_SC_KIND = {
+    "manhole": ((r"\b(?:storm\w*|drain\w*|sd\b|sdmh)", "storm"), (r"\b(?:sanit\w*|sewer\w*|ssmh|waste\s*water\w*|ww\b|wwmh)", "san")),
+    "valve_hydrant": ((r"\b(?:butterfly|bfv)\b", "bfly"), (r"\binsert\w*|\bcut\s*-?\s*in\b", "insert"), (r"\b(?:pressure\s+reduc\w*|prv)\b", "prv"),
+                      (r"\bcheck\b", "check"), (r"\bplug\s+valve", "plugv"), (r"\b(?:air|cav|arv|vacuum)\b", "air"),
+                      (r"\bblow\s*-?\s*off", "blowoff"), (r"\btapping|\btap\b", "tap"), (r"\b(?:gate|rsgv|resilient)\b", "gate"),
+                      (r"\bball\b", "ball")),
+    "valve_assembly": ((r"\b(?:air|cav|arv|vacuum)\b", "air"), (r"\bblow\s*-?\s*off", "blowoff"), (r"\btapping|\btap\b", "tap"),
+                       (r"\b(?:pressure\s+reduc\w*|prv)\b", "prv")),
+    "box_culvert": ((r"\bprecast|\bpc\b", "precast"), (r"\bcast\s*-?\s*in\s*-?\s*place|\bcip\b|\bc\.i\.p", "cip")),
+    "asphalt_pavement": ((r"\btype\s*-?\s*['\"]?a\b|\bty\s*a\b", "ta"), (r"\btype\s*-?\s*['\"]?b\b|\bty\s*b\b", "tb"),
+                         (r"\btype\s*-?\s*['\"]?c\b|\bty\s*c\b", "tc"), (r"\btype\s*-?\s*['\"]?d\b|\bty\s*d\b", "td")),
+    "flex_base": (),
+    "subgrade_stab": ((r"\blime\b", "lime"), (r"\bcement\b", "cement"), (r"\bfly\s*-?\s*ash\b", "flyash")),
+}
+_SC_KINDRX = {f: tuple((re.compile(rx_), k_) for rx_, k_ in v) for f, v in _SC_KIND.items()}
+
+
+def _sc_vals(rx, low):
+    return sorted({round(float(m), 2) for m in rx.findall(low)})
+
+
+def _sc_size(family, description):
+    """agent sizecurve: the family's stated nominal size of a description (None: no, an ambiguous or an implausible
+    reading)."""
+    spec = _SC_FAMS.get(family)
+    if spec is None or not description:
+        return None
+    reader, _u, lo, hi = spec
+    low = description.lower()
+    v = None
+    if reader == "ft_diam":
+        a = set(_sc_vals(_SC_FT_DIA_RX, low)) | set(_sc_vals(_SC_FT_RX, low))
+        a |= {round(x / 12.0, 2) for x in _sc_vals(_SC_IN_DIAM_RX, low) if x >= 36}
+        a = {x for x in a if x < 36}
+        if len(a) == 1:
+            v = a.pop()
+    elif reader == "valve":
+        if not re.search(r"\b(?:valves?|vlvs?|bfv|prv|cav|arv)\b", low):
+            return None
+        a = _sc_vals(_SC_IN_RX, low)
+        if len(a) == 1:
+            v = a[0]
+    elif reader == "box":
+        if not _SC_BOX_WORD.search(low) or _SC_BARRELS.search(low):
+            return None
+        a = {(float(s), float(r_)) for s, r_ in _SC_BOX_RX.findall(low)}
+        if len(a) == 1:
+            s, r_ = a.pop()
+            if 2.0 <= s <= 20.0 and 1.0 <= r_ <= 20.0:
+                v = s + r_
+    elif reader == "thick":
+        a = _sc_vals(_SC_IN_RX, low)
+        if len(a) == 1:
+            v = a[0]
+    if v is None or not (lo <= v <= hi):
+        return None
+    return v
+
+
+def _sc_install(family, description):
+    """agent sizecurve: True for an installation description of the family (no work word)."""
+    low = (description or "").lower()
+    if _SC_WORK_RX.search(low):
+        return False
+    fr = _SC_FAM_WORK.get(family)
+    if fr is not None and fr.search(low):
+        return False
+    if family in ("valve_hydrant", "valve_assembly") and _SC_VBOX.search(low) and not _SC_VBOX_OK.search(low):
+        return False
+    return True
+
+
+def _sc_group(family, description):
+    """agent sizecurve: (family, kind) of a description: the first of the family's kind words, else "none"."""
+    low = (description or "").lower()
+    k = "none"
+    for rx_, k_ in _SC_KINDRX.get(family, ()):
+        if rx_.search(low):
+            k = k_
+            break
+    if family in ("valve_hydrant", "valve_assembly") and _SC_VAULT.search(low):
+        k += "_vault"
+    return (family, k)
+
+
+class SizeCurve:
+    """agent sizecurve (SIZE_CURVE): per family, ln(unit price) = a + b ln(stated size) + c ln(quantity) + g
+    [municipal] + the shrunk offset of its (family, kind) group, least squares on the eligible history rows of BOTH
+    markets.  One observation per (letting, description, unit): the median of its bidders' unit prices and their
+    median quantity; the size read from the description (_sc_size), escalated from its year to the bid year exactly
+    as a tier escalates a reference (escalation(tab, year, to_year, market)).  fit() reads only the lettings
+    available strictly before the tables' date D (the published tables: every dated letting), memoised per (D, bid
+    year, market).  Removal-only / abandon-only descriptions and work words (_sc_install) stay out.  Group offset =
+    sum of its residuals / (n + k_group).  A family needs min_fam observations."""
+
+    def __init__(self, rows, avail, cfg=None):
+        cf = dict(cfg or SIZE_CURVE or SIZE_CURVE_SETTINGS)
+        self.cfg = cf
+        self.fams = tuple(f for f in cf.get("families", ()) if f in _SC_FAMS)
+        g = {}
+        szc = {}
+        for r in rows:
+            mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr = r
+            if fam not in self.fams or un not in _SC_FAMS[fam][1]:
+                continue
+            if q is None or q <= 0 or not u or u <= 0 or not dn:
+                continue
+            k = (pk, dn, un, fam)
+            x = g.get(k)
+            if x is None:
+                kk = (fam, dn)
+                if kk not in szc:
+                    ok_ = (not item_tokens.removal_only(dn) and not item_tokens.abandon_only(dn)
+                           and _sc_install(fam, dn))
+                    szc[kk] = _sc_size(fam, dn) if ok_ else None
+                if szc[kk] is None:
+                    continue
+                x = g[k] = [mk, [], [], yr]
+            x[1].append(u)
+            x[2].append(q)
+        obs = []
+        for (pk, dn, un, fam), (mk, us, qs, yr) in g.items():
+            y_ = _year(yr)
+            if y_ is None:
+                continue
+            obs.append((avail.get(pk, NEVER), pk, dn, fam, _sc_group(fam, dn), mk == "municipal",
+                        math.log(statistics.median(us)), math.log(statistics.median(qs)),
+                        math.log(szc[(fam, dn)]), y_))
+        obs.sort(key=lambda o: (o[0], o[1], o[2]))
+        self.obs = obs
+        self.dates = [o[0] for o in obs]
+        self.memo = {}
+
+    def fit(self, tab, D, to_year, market):
+        import numpy as _np
+        D = D or NEVER
+        key = (D, str(to_year), market)
+        if key in self.memo:
+            return self.memo[key]
+        cf = self.cfg
+        L = bisect.bisect_left(self.dates, D)
+        fy = {}
+        by = collections.defaultdict(list)
+        for o in self.obs[:L]:
+            y_ = o[9]
+            if y_ not in fy:
+                esc = escalation(tab, y_, to_year, market) if to_year else None
+                fy[y_] = math.log(esc["factor"]) if (esc and esc.get("factor")) else None
+            if fy[y_] is not None:
+                by[o[3]].append(o)
+        k = float(cf.get("k_group", 10.0))
+        out = {}
+        for fam, use in by.items():
+            if len(use) < int(cf.get("min_fam", 30)):
+                continue
+            nm = sum(1 for o in use if o[5])
+            mcol = 0 < nm < len(use)
+            A = _np.zeros((len(use), 4 if mcol else 3))
+            y = _np.empty(len(use))
+            for i, o in enumerate(use):
+                A[i, 0] = 1.0
+                A[i, 1] = o[8]
+                A[i, 2] = o[7]
+                if mcol:
+                    A[i, 3] = 1.0 if o[5] else 0.0
+                y[i] = o[6] + fy[o[9]]
+            beta = _np.linalg.lstsq(A, y, rcond=None)[0]
+            res = y - A @ beta
+            gs, gn = collections.defaultdict(float), collections.Counter()
+            for o, r_ in zip(use, res):
+                gs[o[4]] += float(r_)
+                gn[o[4]] += 1
+            off = {g_: gs[g_] / (gn[g_] + k) for g_ in gn}
+            rr = [float(r_) - off[o[4]] for o, r_ in zip(use, res)]
+            s2 = sum(x * x for x in rr) / max(1, len(rr) - A.shape[1])
+            lsz = [o[8] for o in use]
+            out[fam] = {"a": float(beta[0]), "b": float(beta[1]), "c": float(beta[2]),
+                        "g": float(beta[3]) if mcol else 0.0, "g_fit": bool(mcol), "off": off, "gn": dict(gn),
+                        "n": len(use), "n_muni": nm, "s2": s2, "lets": len({o[1] for o in use}),
+                        "size_lo": math.exp(min(lsz)), "size_hi": math.exp(max(lsz)), "cut": D}
+        F = out or None
+        self.memo[key] = F
+        return F
+
+    def in_scope(self, family, unit, quantity, description):
+        if family not in self.fams or unit not in _SC_FAMS[family][1]:
+            return None
+        if not quantity or quantity <= 0 or not description:
+            return None
+        if item_tokens.removal_only(description) or item_tokens.abandon_only(description):
+            return None
+        if not _sc_install(family, description):
+            return None
+        return _sc_size(family, description)
+
+    def price(self, tab, family, unit, quantity, description, to_year, market):
+        """(price per unit, info) from the curve at the tables' date, or None (out of scope, too little history,
+        or a size outside the family's fitted range)."""
+        s_ = self.in_scope(family, unit, quantity, description)
+        if s_ is None:
+            return None
+        F = self.fit(tab, getattr(tab, "D", None) or NEVER, to_year, market)
+        if not F or family not in F:
+            return None
+        f = F[family]
+        if not (f["size_lo"] * (1.0 - 1e-9) <= s_ <= f["size_hi"] * (1.0 + 1e-9)):
+            return None                            # no extrapolation beyond the history's sizes
+        g_ = _sc_group(family, description)
+        muni = (market or "").strip().lower() == "municipal"
+        d_ = f["off"].get(g_, 0.0)
+        lp = f["a"] + f["b"] * math.log(s_) + f["c"] * math.log(quantity) + (f["g"] if muni else 0.0) + d_
+        return math.exp(lp), {"a": f["a"], "b_size": f["b"], "c_qty": f["c"], "muni": f["g"], "group": list(g_),
+                              "offset": d_, "n_group": f["gn"].get(g_, 0), "n_family": f["n"],
+                              "lettings_family": f["lets"], "size": s_, "reader": _SC_FAMS[family][0],
+                              "s2": f["s2"], "cut": f["cut"]}
+
+
+def _sc_apply(tab, out, family, unit, quantity, description, to_year, market):
+    """agent sizecurve (SIZE_CURVE): the bound on the outermost price of an in-scope line (out, in place)."""
+    cf = SIZE_CURVE
+    if (market or "").strip().lower() not in cf.get("markets", ("municipal",)):
+        return
+    sc = getattr(tab, "size_curve", None)
+    if sc is None:
+        return
+    pk = out.get("price_key") or ""
+    p0 = out.get("price")
+    if not p0 or p0 <= 0 or pk.startswith("pipe_curve"):
+        return
+    n = int(out.get("n_projects") or 0)
+    if pk in _PC_CLOSE and (cf.get("close", "thin") != "thin" or n >= int(cf.get("n_thin", 5))):
+        return                                    # a deep (or, close "none", any) same-item match keeps its price
+    r = sc.price(tab, family, unit, quantity, description, to_year, market)
+    if r is None:
+        return
+    scv, info = r
+    fac = float(cf.get("factor", 2.0))
+    if abs(math.log(p0 / scv)) > math.log(fac):
+        info.update({"curve_price": scv, "tier_key": pk or None, "tier_price": p0, "tier_n": n, "mode": "bound"})
+        out["price"] = scv
+        out["price_key"] = "size_curve_bound"
+        out["usable"] = "yes"
+        out["size_curve"] = info
+        out["why"].append("SIZE_CURVE: the %s price %.2f is more than x%g away from the %s size curve %.2f (%s %g); "
+                          "the curve's price is used" % (pk, p0, fac, family, scv, info["reader"], info["size"]))
+
+
 def item_market_price(tab, family, unit, quantity, size_bucket="",
                       to_year=None, market="municipal",
                       description="", size_in=None, bid_date=None):
     """agent pipecurve: _item_market_price_cl (the tiers, CITY_LEVEL); under PIPE_CURVE the outermost call's price
     of a pipe line goes through _pc_apply (recursive calls of the thin blends and the semantic gate are left
     alone)."""
-    if not PIPE_CURVE:
+    if not PIPE_CURVE and not SIZE_CURVE:
         return _item_market_price_cl(tab, family, unit, quantity, size_bucket, to_year, market, description,
                                      size_in, bid_date=bid_date)
     _PC_DEPTH[0] += 1
@@ -4112,7 +4435,10 @@ def item_market_price(tab, family, unit, quantity, size_bucket="",
     finally:
         _PC_DEPTH[0] -= 1
     if _PC_DEPTH[0] == 0:
-        _pc_apply(tab, out, family, unit, quantity, _f(size_in), description, to_year, market)
+        if PIPE_CURVE:
+            _pc_apply(tab, out, family, unit, quantity, _f(size_in), description, to_year, market)
+        if SIZE_CURVE:                                   # agent sizecurve
+            _sc_apply(tab, out, family, unit, quantity, description, to_year, market)
     return out
 
 
@@ -6202,6 +6528,8 @@ class _ForwardDiscount:
 def tier_of(price_key):
     """Round 31: the pricing tier of a line's price key."""
     pk = price_key or ""
+    if pk.startswith("size_curve"):                     # agent sizecurve
+        return "sizec"
     if pk.startswith("pipe_curve"):                     # agent pipecurve
         return "pipe"
     if pk.startswith("semantic_close") and SEM_ORDER:     # agent semorder
@@ -6687,6 +7015,7 @@ class AsOfSource:
         self.kinds_m, _ = muni_forward_kinds(pool_c, avail)
         self.pipe_curve = (PipeCurve(pool_c, sizes_c, avail)
                            if (PIPE_CURVE and sizes_c is not None) else None)   # agent pipecurve
+        self.size_curve = SizeCurve(pool_c, avail) if SIZE_CURVE else None     # agent sizecurve
         # CITY_RECENT (agent cityrb): the municipal lettings, for its scope "muni"
         self.muni_lets = frozenset(r[1] for r in pool if r[0] == "municipal")
         self.sem_kind = None
@@ -6752,6 +7081,7 @@ class AsOfSource:
         ft.city_level = (getattr(tab, "city_level", None)
                          if CITY_LEVEL else None)   # agent citylevel
         ft.pipe_curve = self.pipe_curve            # agent pipecurve (None when off)
+        ft.size_curve = self.size_curve            # agent sizecurve (None when off)
         ft.calib = tab.calib
         ft.as_of = D
         return ft
@@ -7201,6 +7531,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     cl7 = CityLevelRatio(pool_c, avail) if CITY_LEVEL else None   # agent citylevel
     pc9 = (PipeCurve(pool_c, sizes_c, avail)
            if (PIPE_CURVE and sizes_c is not None) else None)     # agent pipecurve
+    sc10 = SizeCurve(pool_c, avail) if SIZE_CURVE else None      # agent sizecurve
     pools = comparables_pools(pool, avail)
     t1 = T1State(pool, avail) if TXDOT_C4D1 else None
     kinds_m, cells_m = muni_forward_kinds(pool_c, avail)    # MC
@@ -7323,6 +7654,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
             ft.market_level = ml13 if MUNI_TXDOT_LEVEL else None   # P_L
             ft.city_level = cl7                  # agent citylevel (None when off)
             ft.pipe_curve = pc9                  # agent pipecurve (None when off)
+            ft.size_curve = sc10                 # agent sizecurve (None when off)
         r = estimate(ft, items, n, mk, yr or None, target={"key": pk})
         if r.get("not_covered"):
             cov["not_covered"] += 1
@@ -9770,6 +10102,86 @@ def _selftest():
         (g51, n51, sc51),
         ([(False, True), (False, False), (True, False), (False, False), (True, True), (True, True), (False, True)],
          [241, 241, 201], (False, True, False, True)))
+
+
+    # 52. SIZE_CURVE (agent sizecurve, batch 10): the size readers (a manhole's diameter in feet, a box culvert's span
+    #     + rise, a layer's thickness; ambiguous, depth and multi-barrel readings refused); the per-family forward
+    #     curve recovers a noise-free curve (size slope, quantity slope, municipal level) from lettings before the
+    #     tables' date only; no extrapolation; the bound on the outermost price (thin / semantic replaced beyond the
+    #     factor, a deep close match kept, close "none" keeps a thin one); out of scope: removal, work words, no size,
+    #     another family or unit; TxDOT untouched; its own tier; production B clears it
+    rd52 = [_sc_size(f_, d_) for f_, d_ in (
+        ("manhole", "install standard 5 ft manhole"), ("manhole", "4' Dia. Sanitary Sewer Manhole"),
+        ("manhole", "sanitary sewer manhole 60 in diameter complete"), ("manhole", "manhole 6 ft deep"),
+        ("manhole", "4 dia ssmh furnish install 5 dia ssmh"), ("box_culvert", "10 x 5 rcb"),
+        ("box_culvert", "3 10 x 5 cbc"), ("flex_base", "8 in flexible base"),
+        ("subgrade_stab", "8 in concrete pavement on 6 in lime subgrade"))]
+    wk52 = [_sc_install(f_, d_) for f_, d_ in (
+        ("manhole", "48 in butterfly valve and 4 foot manhole"), ("manhole", "adjust 4 ft manhole to grade"),
+        ("box_culvert", "headwall for 10 x 5 rcb"), ("asphalt_pavement", "mill 2 in hmac"),
+        ("manhole", "5 ft diameter storm manhole"))]
+    rows52, av52 = [], {}
+    for i52 in range(90):
+        s52_ = (4.0, 5.0, 6.0)[i52 % 3]
+        q52 = (1.0, 4.0, 10.0)[(i52 // 3) % 3]
+        mk52 = "municipal" if i52 % 2 else "txdot"
+        pk52 = "M%d" % i52
+        av52[pk52] = "2024-%02d-01" % (1 + i52 % 12)
+        u52 = 1000.0 * s52_ ** 2.0 * q52 ** -0.05 * (1.1 if mk52 == "municipal" else 1.0)
+        for b52 in ("A", "B"):
+            rows52.append((mk52, pk52, "manhole", "EA", "", q52, u52, b52 == "A", b52,
+                           "%g ft diameter sanitary sewer manhole" % s52_, "", "2024"))
+    av52["LATE"] = "2026-06-01"
+    rows52.append(("municipal", "LATE", "manhole", "EA", "", 2.0, 99999.0, True, "A",
+                   "5 ft diameter sanitary sewer manhole", "", "2026"))
+    old52 = globals()["SIZE_CURVE"]
+    try:
+        globals()["SIZE_CURVE"] = dict(SIZE_CURVE_SETTINGS)
+        sc52 = SizeCurve(rows52, av52)
+        t52 = Tables.__new__(Tables)
+        t52.index = {"Municipal": {str(y): 100.0 for y in range(2020, 2027)},
+                     "TxDOT": {str(y): 100.0 for y in range(2020, 2027)},
+                     "_default": {str(y): 100.0 for y in range(2020, 2027)}}
+        t52.D, t52.size_curve = "2026-01-01", sc52
+        d52 = "5 ft diameter sanitary sewer manhole"
+        r52 = sc52.price(t52, "manhole", "EA", 2.0, d52, "2026", "municipal")
+        want52 = 1000.0 * 25.0 * 2.0 ** -0.05 * 1.1
+        early52 = SizeCurve(rows52, av52).fit(t52, "2024-03-15", "2026", "municipal")
+        oos52 = [sc52.price(t52, *a_) for a_ in (
+            ("manhole", "EA", 2.0, "remove 5 ft diameter manhole", "2026", "municipal"),
+            ("manhole", "EA", 2.0, "sanitary sewer manhole", "2026", "municipal"),
+            ("manhole", "EA", 2.0, "9 ft diameter sanitary sewer manhole", "2026", "municipal"),
+            ("manhole", "VF", 2.0, d52, "2026", "municipal"),
+            ("inlet_structure", "EA", 2.0, "5 ft inlet", "2026", "municipal"))]
+        cv52 = r52[0]
+        res52 = []
+        for cl52, pk52, p52_, n52 in (("thin", "semantic_same", cv52 * 3.0, 2), ("thin", "semantic_same", cv52 * 1.5, 2),
+                                      ("thin", "token_close", cv52 * 3.0, 9), ("thin", "token_close", cv52 * 3.0, 2),
+                                      ("none", "token_close", cv52 * 3.0, 2), ("thin", None, None, 0)):
+            globals()["SIZE_CURVE"] = dict(SIZE_CURVE_SETTINGS, close=cl52)
+            o52 = {"price": p52_, "price_key": pk52, "n_projects": n52, "why": []}
+            _sc_apply(t52, o52, "manhole", "EA", 2.0, d52, "2026", "municipal")
+            res52.append((o52["price_key"], round(o52["price"], 6) if o52["price"] else None))
+        globals()["SIZE_CURVE"] = dict(SIZE_CURVE_SETTINGS)
+        o52 = {"price": cv52 * 3.0, "price_key": "semantic_same", "n_projects": 2, "why": []}
+        _sc_apply(t52, o52, "manhole", "EA", 2.0, d52, "2026", "txdot")
+        with production_b():
+            pb52 = globals()["SIZE_CURVE"]
+        chk("52 size curve: readers; installation words; the noise-free manhole curve (5 ft, 2 EA, a city line); "
+            "slopes and level; a fit before the data has none; out of scope (removal, no size, beyond the history's "
+            "sizes, another unit or family); the bound (thin / semantic, within the factor, deep close, thin close, "
+            "close none, no price); TxDOT untouched; tier sizec; production B clears it",
+            (rd52, wk52, round(cv52, 4), round(r52[1]["b_size"], 6), round(r52[1]["c_qty"], 6),
+             round(r52[1]["muni"], 6), r52[1]["n_family"], early52 is None, oos52, res52,
+             (o52["price_key"], round(o52["price"], 4)), tier_of("size_curve_bound"), pb52),
+            ([5.0, 4.0, 5.0, None, None, 15.0, None, 8.0, None], [False, False, False, False, True],
+             round(want52, 4), 2.0, -0.05, round(math.log(1.1), 6), 90, True, [None] * 5,
+             [("size_curve_bound", round(want52, 6)), ("semantic_same", round(cv52 * 1.5, 6)),
+              ("token_close", round(cv52 * 3.0, 6)), ("size_curve_bound", round(want52, 6)),
+              ("token_close", round(cv52 * 3.0, 6)), (None, None)],
+             ("semantic_same", round(cv52 * 3.0, 4)), "sizec", None))
+    finally:
+        globals()["SIZE_CURVE"] = old52
 
     print("\n" + ("ALL PASS" if ok else "FAILURES ABOVE"))
     return ok

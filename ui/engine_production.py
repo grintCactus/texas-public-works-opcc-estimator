@@ -81,9 +81,11 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 9, 2026-11-30, p50fix/agent_pipecurve/fwd/fwd_PB_AB_ef.json
-#: (= the installed code's own run p50fix/batch9/fwd/fwd_PBAB_installed_ef.json; figures in
-#: p50fix/batch9/score/acc_for_ui_PBAB_ef.json) -- city pipe installation lines bounded by a
+#: expected discount): batch 10, 2026-12-01, p50fix/agent_sizecurve/fwd/fwd_SC5_ef.json
+#: (= the installed code's own run p50fix/batch10/fwd/fwd_SC5_installed_ef.json; figures in
+#: p50fix/batch10/score/acc_for_ui_SC5_ef.json) -- city manholes, box culverts and paving layers
+#: bounded by forward size curves (a price more than 2x off the curve takes the curve); on top of
+#: batch 9 -- city pipe installation lines bounded by a
 #: forward diameter curve (a price more than 2x off the curve takes the curve); on top of
 #: batch 8 -- city lines: the market quantity slope refitted
 #: on every earlier letting, and a municipal / TxDOT level ratio by family on the same-item
@@ -106,13 +108,13 @@ MARKET_ACCURACY = {
     "municipal": {"label": "City / municipal (DFW) lettings, 2024-26, on the "
                            "unit-priced lines (no lump sums or not-covered items)",
                   "lettings": 236, "p50_median_error": 0.172,
-                  "p80_under": 0.127, "median_overshoot": 0.390,
-                  "as_of": "2026-11-30 (expected bidders; batches 4-9 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "p80_under": 0.131, "median_overshoot": 0.395,
+                  "as_of": "2026-12-01 (expected bidders; batches 4-10 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.137,
               "p80_under": 0.138, "median_overshoot": 0.298,
-              "as_of": "2026-11-30 (expected bidders; batches 4-9 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "as_of": "2026-12-01 (expected bidders; batches 4-10 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -121,7 +123,7 @@ MARKET_ACCURACY = {
 #: Source: the forward run behind MARKET_ACCURACY; regenerate it with
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
-    "municipal": [[0.8, 0.7754], [0.85, 0.6907], [0.9, 0.6059], [0.95, 0.5127], [1.0, 0.4195], [1.05, 0.3305], [1.1, 0.2797], [1.15, 0.2203], [1.2, 0.1864], [1.25, 0.1441], [1.3, 0.1186], [1.35, 0.0932], [1.4, 0.0678], [1.45, 0.0593], [1.5, 0.0551], [1.55, 0.0508], [1.6, 0.0508], [1.65, 0.0466], [1.7, 0.0466], [1.75, 0.0381], [1.8, 0.0381], [1.85, 0.0297], [1.9, 0.0212], [1.95, 0.0169], [2.0, 0.0169]],
+    "municipal": [[0.8, 0.7754], [0.85, 0.6907], [0.9, 0.5975], [0.95, 0.5169], [1.0, 0.4195], [1.05, 0.339], [1.1, 0.2797], [1.15, 0.2246], [1.2, 0.1864], [1.25, 0.1483], [1.3, 0.1229], [1.35, 0.0932], [1.4, 0.0678], [1.45, 0.0551], [1.5, 0.0551], [1.55, 0.0508], [1.6, 0.0508], [1.65, 0.0466], [1.7, 0.0466], [1.75, 0.0381], [1.8, 0.0381], [1.85, 0.0339], [1.9, 0.0212], [1.95, 0.0212], [2.0, 0.0169]],
     "txdot": [[0.8, 0.8292], [0.85, 0.7631], [0.9, 0.6796], [0.95, 0.5835], [1.0, 0.4863], [1.05, 0.4027], [1.1, 0.3042], [1.15, 0.2394], [1.2, 0.1721], [1.25, 0.1409], [1.3, 0.106], [1.35, 0.0786], [1.4, 0.0611], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0175], [1.75, 0.0137], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
 }
 for _mk, _c in UNDER_CURVE.items():
@@ -442,6 +444,38 @@ def _pc_words(pc_):
            "multi": "more than one material", "none": "material not stated"}.get(g[1], g[1])
     meth = {"trenchless": "trenchless", "open": "open cut", "none": "method not stated"}.get(g[2], g[2])
     return "%s %s, %s" % (str(g[0]).replace("_", " "), mat, meth)
+
+
+def _sc_words(sc_):
+    """agent sizecurve: a size curve's line in plain words ("5-ft diameter manhole, sanitary")."""
+    g = sc_.get("group") or ["", "none"]
+    s = sc_.get("size") or 0
+    size = {"ft_diam": "%g-ft diameter" % s, "box": "%g ft span + rise" % s, "thick": "%g-inch thick" % s,
+            "valve": "%g-inch" % s}.get(sc_.get("reader"), "%g" % s)
+    name = {"manhole": "manhole", "box_culvert": "box culvert", "asphalt_pavement": "asphalt pavement",
+            "flex_base": "flexible base", "subgrade_stab": "subgrade stabilization"}.get(
+        str(g[0]), str(g[0]).replace("_", " "))
+    kind = {"storm": "storm", "san": "sanitary", "precast": "precast", "cip": "cast in place", "ta": "type A",
+            "tb": "type B", "tc": "type C", "td": "type D", "lime": "lime", "cement": "cement",
+            "flyash": "fly ash"}.get(g[1] if len(g) > 1 else "none", "")
+    return "%s %s%s" % (size, name, (", " + kind) if kind else "")
+
+
+def _sc_group_words(sc_):
+    """agent sizecurve: the curve's group (family and kind) in plain words ("sanitary manholes")."""
+    g = sc_.get("group") or ["", "none"]
+    name = {"manhole": "manholes", "box_culvert": "box culverts", "asphalt_pavement": "asphalt pavement",
+            "flex_base": "flexible base", "subgrade_stab": "subgrade stabilization"}.get(
+        str(g[0]), str(g[0]).replace("_", " "))
+    kind = {"storm": "storm", "san": "sanitary", "precast": "precast", "cip": "cast-in-place", "ta": "type A",
+            "tb": "type B", "tc": "type C", "td": "type D", "lime": "lime", "cement": "cement",
+            "flyash": "fly ash"}.get(g[1] if len(g) > 1 else "none")
+    return ("%s %s" % (kind, name)) if kind else ("%s of no stated kind" % name)
+
+
+def _sc_size_term(sc_):
+    """agent sizecurve: the size the curve reads, with its unit ("5 ft", "8 in")."""
+    return "%g %s" % (sc_.get("size") or 0, "in" if sc_.get("reader") in ("thick", "valve") else "ft")
 
 
 def _pc_key_words(pk):
@@ -2570,6 +2604,11 @@ class ProductionEngine:
             if pk == "pipe_curve_bound":
                 basis += " · the matched price was more than %g× away from it" % (
                     (_E().PIPE_CURVE or {}).get("factor") or 2.0)
+        elif pk == "size_curve_bound":   # agent sizecurve (SIZE_CURVE)
+            sc_ = t.get("size_curve") or {}
+            basis = ("Priced from a size price curve (%s; fitted on %s earlier prices) · the matched price was "
+                     "more than %g× away from it" % (_sc_words(sc_), sc_.get("n_family") or "the",
+                                                     (_E().SIZE_CURVE or {}).get("factor") or 2.0))
         elif pk in ("job_share", "job_share_blend"):   # agent txshare (JOB_SHARE)
             js_ = t.get("job_share") or {}
             basis = ("Priced as a share of this job (%.2f%% of it, as on %s earlier TxDOT jobs%s)"
@@ -3417,6 +3456,22 @@ class ProductionEngine:
                    (" No earlier project bid this same item; the curve replaces the price from %s, %s/%s." % (
                        _pc_key_words(pc_.get("tier_key")), money(pc_.get("tier_price")), unit))
                    if pc_.get("tier_price") else " No earlier project bid this same item.", tail)))
+        if pk == "size_curve_bound":    # agent sizecurve (SIZE_CURVE)
+            sc_ = t.get("size_curve") or {}
+            fac_ = (_E().SIZE_CURVE or {}).get("factor") or 2.0
+            cp_ = sc_.get("curve_price") or t["price"]    # the line's own price (a city-level step does not apply)
+            tail_ = (" At the P50 level the line is ×%.4f of that (the competition discount, the comparables blend "
+                     "and the centring, spread over the lines): %s/%s." % (s50, money(cp_ * s50), unit)) if s50 else ""
+            return dict(base, special="size_curve", text=(
+                "Priced from a size price curve: %s earlier prices of this kind of item from cities and TxDOT (one "
+                "per project and item: the median bid, escalated from its year to %s) give ln(price per %s) = "
+                "%.4f + %.4f × ln(%s) %+.4f × ln(%g %s) + %.4f (a city line) %+.4f (%s, %d prices) = %s/%s at "
+                "market level. The matched price, %s/%s (%s), was more than %g× away from the curve.%s"
+                % (sc_.get("n_family") or "the", to_year, unit, sc_.get("a") or 0.0, sc_.get("b_size") or 0.0,
+                   _sc_size_term(sc_), sc_.get("c_qty") or 0.0, _f(it.get("quantity"), 0.0) or 0.0, unit,
+                   (sc_.get("muni") or 0.0) if market == "municipal" else 0.0, sc_.get("offset") or 0.0,
+                   _sc_group_words(sc_), sc_.get("n_group") or 0, money(cp_), unit, money(sc_.get("tier_price") or 0.0),
+                   unit, _pc_key_words(sc_.get("tier_key")), fac_, tail_)))
         if pk == "removal_typical_line":
             return dict(base, special="typical_line", text=(
                 "Removal-only line with no removal history: priced at this "
