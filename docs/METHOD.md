@@ -633,6 +633,12 @@ One change on city lines (`handoff/scratchpad/p50fix/agent_sizecurve/work/p_size
 
 - **`SIZE_CURVE` (`mode` "bound", `factor` 2, municipal; agent sizecurve).** Batch 9's pipe bound for other sized city items: one forward curve per family, fitted on earlier lettings of both markets (at least 30 per family), on the size the description states: manholes by diameter in feet, single box culverts by span + rise, asphalt pavement, flexible base and lime-stabilised subgrade by their one stated thickness. A city line of those families priced from a thin same-item history (fewer than 5 lettings; `close` "thin"), the semantic tier, a loose word match or a cell, whose price is more than 2x away from its curve, takes the curve's price. Lines naming other work (removal, repair, valves in a manhole, extra depth and the like) and sizes outside the history's range are left alone. The re-fit adds a city "sizec" tier factor. Production B runs with it off; the curves are rebuilt from the price pool at the bid date (nothing new on the as-of path or the published tables); the page mirrors the bound.
 
+### 2.23 Batch 11 (2026-12-01, this working copy only)
+
+One change on TxDOT lines (`handoff/scratchpad/p50fix/agent_sharebig/work/p_sharebig.py`, arm WERR, applied to a copy and the file installed); numbers and caveats in `docs/HISTORY.md`, "Batch 11".
+
+- **`JOB_SHARE["wvar"]` = "err", the blend weight by size class (WERR; agent sharebig).** The share item's price blends, in logs, the tiers' unit price and the size-class share (section 2.18) with w = v_u / (v_u + v_s). Before, v_u (the unit price's spread) and v_s (the share's spread) were pooled over every job size. Now both are read within the job's own size class (the same classes as the share, at least 20 lettings, else pooled), with the unit price's spread measured around its all-size centre, so on the largest jobs, where a unit price from small jobs is far off, the weight leans to the share. Nothing new is written; the as-of path and the published tables read the same T1 state.
+
 ## 3. Why this model and not another
 
 Only reasons found in the project's records are given. Where something was never tested, this is said.

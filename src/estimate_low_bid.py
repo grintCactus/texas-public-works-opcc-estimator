@@ -735,7 +735,12 @@ LINETAIL = dict(LINETAIL_SETTINGS)   # ON since the install (agent linetail, loc
 # = ln p = w ln p_share + (1 - w) ln p_unit, w = v_u / (v_u + v_s); "cmp": V2's comparables transfer a share item
 # as each comparable's own share of its rest.  None = off.  B80 (production_b) turns it off.
 JOB_SHARE_SETTINGS = {'markets': ('txdot',), 'sel_min': 30, 'class_min': 20, 'edges': (1000000.0, 3000000.0, 10000000.0, 30000000.0), 'classes': True, 'blend': 'ivw', 'cmp': 'tiers'}
-JOB_SHARE = dict(JOB_SHARE_SETTINGS)   # ON (agent share2 SHBL_WS, batch 6, local; None = off)
+# AGENT SHAREBIG (handoff/scratchpad/p50fix/agent_sharebig/PREREGISTRATION.md, batch 11): JobShare options for
+# the biggest jobs, each off unless named: "wvar": "err" (the blend weight read in the job's size class, the
+# unit price's spread there measured around the all-size band centre, so its size bias counts), "knn": k (the
+# share, its variance and that weight from the k earlier lettings nearest the job in size), "big_min": x (only
+# when the job's base S0 >= x).  See JobShare.share.
+JOB_SHARE = dict(JOB_SHARE_SETTINGS, **{'wvar': 'err'})   # agent sharebig arm WERR (batch 11, local); dict(JOB_SHARE_SETTINGS) = SHBL_WS, None = off
 # AGENT TXTAIL (handoff/scratchpad/p50fix/agent_txtail/PREREGISTRATION.md): TxDOT line fixes.  None = production.
 # Options (each for TXTAIL["markets"] only, default ("txdot",)):
 #   ob_near F: a line the same-item / similar-item tiers price from OTHER quantity bands (price key
@@ -1561,6 +1566,10 @@ class JobShare:
         cfg = dict(cfg or JOB_SHARE or JOB_SHARE_SETTINGS)
         self.cfg = cfg
         self.edges = tuple(cfg.get("edges") or ())
+        # agent sharebig: each letting's rest and unit-price entries, for "wvar": "err" and "knn" only
+        xtra_ = cfg.get("wvar") == "err" or bool(cfg.get("knn"))
+        sh2_ = collections.defaultdict(list)
+        ue_ = collections.defaultdict(list)
         per = collections.defaultdict(
             lambda: {"rows": [], "prices": collections.defaultdict(list)})
         for mk, pk, fam, un, sz, q, u, w, b, dn, ow, yr in pool:
@@ -1599,8 +1608,12 @@ class JobShare:
                 if ss:
                     sh[it].append((D, math.log(statistics.median(ss)),
                                    statistics.median(xs)))
+                    if xtra_:
+                        sh2_[it].append(sh[it][-1] + (pk,))
             for (it, bd), us in U.items():
                 uv[it].append((D, bd, math.log(statistics.median(us))))
+                if xtra_:
+                    ue_[(it, pk)].append((bd, uv[it][-1][2]))
         del per
         self.items = {}
         for it, v in sh.items():
@@ -1624,7 +1637,14 @@ class JobShare:
                 "d": [t[0] for t in v], "ls": [t[1] for t in v],
                 "cls": [bisect.bisect_right(self.edges, t[2]) for t in v],
                 "c1": c1, "c2": c2, "ud": [t[0] for t in us], "ub": ub}
+            if xtra_:                        # agent sharebig: aligned with "d" (the same stable sort by date)
+                v2 = sorted(sh2_[it], key=lambda t: t[0])
+                assert [t[:3] for t in v2] == v, "JobShare: the extra history must align"
+                self.items[it].update({"u0": u0, "lx": [math.log(t[2]) for t in v2],
+                                       "ue": [ue_.get((it, t[3]), []) for t in v2]})
+        del sh2_, ue_
         self.memo, self.memo_s = {}, {}
+        self.memo_e = {}                     # agent sharebig
 
     def sel(self, it, D=None):
         h = self.items.get(it)
@@ -1679,8 +1699,62 @@ class JobShare:
             return None                                     # this size class (too thin, or not steadier)
         if self.cfg.get("wvar") == "class" and sv[3] is not None:   # agent share2: the class's own variance
             vs = sv[3]
+        big_ = rest is not None and rest > 0 and rest >= self.cfg.get("big_min", 0)
+        if self.cfg.get("knn") and big_:      # agent sharebig: the share from the k nearest in size
+            r_ = self._near(it, ks, D, rest, int(self.cfg["knn"]), vu)
+            if r_ is not None:
+                return dict(r_, n=ks, **{"class": c})
+        if self.cfg.get("wvar") == "err" and big_ and c >= 0 and sv[2] == "class":   # agent sharebig
+            ke_ = ("err", it, ks, c)
+            if ke_ not in self.memo_e:
+                self.memo_e[ke_] = self._vu_err(it, D, [j for j in range(ks) if h["cls"][j] == c])
+            vue = self.memo_e[ke_]
+            if vue is not None and vue[1] >= self.cfg.get("class_min", 20):
+                vs, vu = sv[3], vue[0]
         return {"share": sv[0], "n": ks, "n_used": sv[1], "scope": sv[2],
                 "class": c, "v_s": vs, "v_u": vu, "w": vu / (vu + vs)}
+
+    def _vu_err(self, it, D, idxs):
+        """agent sharebig: (the mean of (ln u - its band's centre) ** 2, the count) over the unit-price entries
+        of the item's earlier lettings idxs; a band's centre is the mean ln u of ALL the item's lettings in that
+        band before D (bands with >= 2 of them).  The unit price's spread in that group with its size bias
+        included (the tiers' price is read from every size).  None when no entry counts."""
+        h = self.items[it]
+        mb = {}
+        for bd, (dd, b1, b2) in h["ub"].items():
+            n_ = len(dd) if D is None else bisect.bisect_left(dd, D)
+            if n_ >= 2:
+                mb[bd] = b1[n_] / n_          # relative to u0, as the entries below
+        s_, n_e = 0.0, 0
+        for j in idxs:
+            for bd, lu in h["ue"][j]:
+                m_ = mb.get(bd)
+                if m_ is not None:
+                    s_ += (lu - h["u0"] - m_) ** 2
+                    n_e += 1
+        return (s_ / n_e, n_e) if n_e else None
+
+    def _near(self, it, ks, D, rest, k, vu_pool):
+        """agent sharebig ("knn"): the k earlier lettings nearest to rest in ln(rest) (ties: the newer first):
+        their median share, the variance of their ln(share) v_s, the unit price's squared deviation from the
+        all-size band centres over their entries v_u (>= k / 2 entries, else the pooled v_u), w = v_u / (v_u +
+        v_s).  None when fewer than k (or 2) earlier lettings."""
+        h = self.items[it]
+        if ks < k or ks < 2:
+            return None
+        key = ("knn", it, ks, rest)
+        r_ = self.memo_e.get(key)
+        if r_ is None:
+            lr = math.log(rest)
+            nn = sorted(range(ks), key=lambda j: (abs(h["lx"][j] - lr), -j))[:k]
+            ls = [h["ls"][j] for j in nn]
+            vs = statistics.variance(ls)
+            vue = self._vu_err(it, D, nn)
+            vu = vue[0] if (vue is not None and 2 * vue[1] >= k) else vu_pool
+            r_ = self.memo_e[key] = {"share": math.exp(statistics.median(ls)), "n_used": len(nn),
+                                     "scope": "near", "v_s": vs, "v_u": vu,
+                                     "w": vu / (vu + vs) if (vu + vs) > 0 else 0.5}
+        return r_
 
     def lettings(self, D=None):
         """Every letting date behind any item (the leak guards' view)."""
@@ -5166,7 +5240,8 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                             "job share (TxDOT): %.2f%% of the job (%s lettings%s before %s); the other "
                             "eligible lines %.2f, the job %.2f -> %.2f over %g %s%s"
                             % (100 * v["share"], v["n_used"],
-                               (" in its size class" if v["scope"] == "class" else ""), D_t1,
+                               (" in its size class" if v["scope"] == "class" else
+                                (" nearest in size" if v["scope"] == "near" else "")), D_t1,
                                S0_, T_, v["share"] * T_, Q_, it_unit_(items[i]),
                                ("; blended with the tiers' %.2f/unit at weight %.2f" % (p0, v["w"]))
                                if (bl_ and p0) else ""))
@@ -8544,6 +8619,40 @@ def _selftest():
         round(c13["w"], 6), round(2.0 / (2.0 + statistics.variance(l13s[:30])), 6))
     chk("13d job share: a share item in its size class only when deep and steady enough (csel)",
         d13 + (js13.share(("x", "MO"), None, 5e5),), (None, "class", None))
+    # 13e agent sharebig: the weight read in the job's size class (wvar "err") and the nearest-in-size share (knn)
+    js13e = JobShare.__new__(JobShare)
+    js13e.edges, js13e.memo, js13e.memo_s, js13e.memo_e = (1e6,), {}, {}, {}
+    js13e.sel = (lambda it_, D_=None: (0.5, 2.0))
+    l13e = [math.log(0.02), math.log(0.08)] * 10 + [math.log(0.01), math.log(0.03)] * 10
+    u13e = [math.log(10.0)] * 20 + [math.log(1000.0)] * 20
+    c13e1, c13e2, a13e = [0.0], [0.0], 0.0
+    for lu_ in u13e:
+        c13e1.append(c13e1[-1] + (lu_ - u13e[0]))
+        c13e2.append(c13e2[-1] + (lu_ - u13e[0]) ** 2)
+    d13e = ["%04d-01-01" % (1980 + i_) for i_ in range(40)]
+    js13e.items = {("x", "MO"): {"d": d13e, "ls": l13e, "cls": [0] * 20 + [1] * 20,
+                                 "lx": [math.log(5e5)] * 20 + [math.log(5e6)] * 20, "u0": u13e[0],
+                                 "ue": [[("b", lu_)] for lu_ in u13e], "ub": {"b": (d13e, c13e1, c13e2)}}}
+    v13e = 0.5 * math.log(100.0)
+    v13e = v13e * v13e
+    js13e.cfg = {"classes": True, "class_min": 20, "wvar": "err"}
+    e13 = js13e.share(("x", "MO"), None, 5e6)
+    f13 = js13e.share(("x", "MO"), None, 5e5)
+    js13e.cfg, js13e.memo_s = {"classes": True, "class_min": 20, "wvar": "err", "big_min": 1e6}, {}
+    g13 = js13e.share(("x", "MO"), None, 5e5)
+    js13e.cfg, js13e.memo_s, js13e.memo_e = {"classes": True, "class_min": 20, "knn": 20}, {}, {}
+    k13 = js13e.share(("x", "MO"), None, 4e6)
+    chk("13e job share: the unit price's spread around the all-size band centre (wvar err)",
+        (round(js13e._vu_err(("x", "MO"), None, list(range(20, 40)))[0], 6), round(e13["w"], 6),
+         round(f13["w"], 6)),
+        (round(v13e, 6), round(v13e / (v13e + statistics.variance(l13e[20:])), 6),
+         round(v13e / (v13e + statistics.variance(l13e[:20])), 6)))
+    chk("13e job share: below big_min the weight stays pooled",
+        (round(g13["w"], 6), round(g13["share"], 6)), (0.8, round(math.exp(statistics.median(l13e[:20])), 6)))
+    chk("13e job share: the share and weight of the 20 nearest in size (knn)",
+        (k13["scope"], k13["n_used"], round(k13["share"], 6), round(k13["w"], 6)),
+        ("near", 20, round(math.exp(statistics.median(l13e[20:])), 6),
+         round(v13e / (v13e + statistics.variance(l13e[20:])), 6)))
 
     # 14 a year past the index's last row is carried flat -- never priced
     #    at its vintage with the escalation silently dropped -- and said so
