@@ -639,6 +639,12 @@ One change on TxDOT lines (`handoff/scratchpad/p50fix/agent_sharebig/work/p_shar
 
 - **`JOB_SHARE["wvar"]` = "err", the blend weight by size class (WERR; agent sharebig).** The share item's price blends, in logs, the tiers' unit price and the size-class share (section 2.18) with w = v_u / (v_u + v_s). Before, v_u (the unit price's spread) and v_s (the share's spread) were pooled over every job size. Now both are read within the job's own size class (the same classes as the share, at least 20 lettings, else pooled), with the unit price's spread measured around its all-size centre, so on the largest jobs, where a unit price from small jobs is far off, the weight leans to the share. Nothing new is written; the as-of path and the published tables read the same T1 state.
 
+### 2.24 Batch 12 (2026-12-01, this working copy only)
+
+One change on TxDOT schedules (`handoff/scratchpad/p50fix/agent_megajob/work/p_megajob.py`, arm LV_NE20, applied to a copy and the file installed); numbers and caveats in `docs/HISTORY.md`, "Batch 12".
+
+- **`P50_LEVEL` (LV_NE20; agent megajob; TxDOT).** Line prices are median-type estimates, and the median of a sum of many uncertain line amounts lies above the sum of their medians, so one market centring (fitted on the typical letting) leaves schedules whose dollars spread over many lines low. A schedule's signal NE = (sum a)^2 / sum a^2 over its own priced, covered, eligible line amounts a (market level, before the discount; no bid is read), the effective number of lines. Classes by NE with edges 5, 10, 20, 40; for the classes 20-40 and 40+ the modelled part of P50, P70 and P80 is multiplied by g = exp(-n / (n + 20) x median ln r) over the market's n earlier scored lettings of that class, r the centred ratio (bid part x lc + owner-set) / actual that the P80 divisor reads; no earlier letting of the class gives g = 1. Divisors, guard, width classes and line prices are unchanged; production B runs with it off. A new schedule and the as-of path read the published row's levels (`p50_level_rule` in `estimator_calibration.csv`, fitted on every scored letting as the centring is); the estimate's level_correction becomes lc x g. On today's history g is about 1.083 for NE 20-40 and 1.048 for NE 40+.
+
 ## 3. Why this model and not another
 
 Only reasons found in the project's records are given. Where something was never tested, this is said.

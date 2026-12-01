@@ -858,6 +858,20 @@ P70_RULE = dict(P70_RULE_SETTINGS)   # ON (agent p70's W730, city only; local)
 # "p80" / "p70": {market: {"sig": ..., "src": "B" | "own"}} (src: whose ratios set the P80 offsets).
 WIDTH_RULE_SETTINGS = {'p80': {'txdot': {'sig': 'WS', 'src': 'B'}}, 'p70': {'txdot': {'sig': 'WS'}}, 'ncls': 3, 'K': 40.0, 'min_class': 10}
 WIDTH_RULE = dict(WIDTH_RULE_SETTINGS)   # ON (agent width; local)
+# AGENT MEGAJOB (batch 12, handoff/scratchpad/p50fix/agent_megajob/PREREGISTRATION.md): P50_LEVEL, a forward P50 level
+# for a market's most complex schedules.  Line prices are median-type estimates; the median of a sum of many uncertain
+# line amounts lies above the sum of their medians, so one market centring (fitted on the typical letting) leaves the
+# schedules whose dollars spread over many lines low.  None = production.  Else {"markets", "sig", "edges",
+# "from_class", "k"}: a schedule's signal from its own priced, covered, eligible lines (one per schedule key, the lines
+# _width_signals reads; no bid is read): "NE" = (sum a)^2 / sum a^2, "NL" = their count, "T" = sum a (market level,
+# before the discount); its class = bisect_right(edges, signal); for a class >= from_class the modelled part of P50,
+# P70 and P80 is multiplied by g = exp(-n / (n + k) x median ln r) over the market's n earlier scored lettings of that
+# class, r = (bid part x lc + owner-set) / actual with the schedule's own centring lc (the centred ratio the P80
+# divisor reads); no earlier letting of the class: g = 1.  Divisors, guard, width classes and line prices unchanged.
+# A new schedule and the as-of path read the published row's levels (`p50_level_rule`, fitted on every scored
+# letting as the centring is); the estimate's level_correction becomes lc x g.  production_b() runs with it off.
+P50_LEVEL_SETTINGS = {"markets": ("txdot",), "sig": "NE", "edges": (5.0, 10.0, 20.0, 40.0), "from_class": 3, "k": 20.0}
+P50_LEVEL = dict(P50_LEVEL_SETTINGS)   # agent megajob arm LV_NE20 (batch 12, local); None = off
 # agent share2 (batch 6, local): the price keys WIDTH_RULE's WS reads as same-item evidence.  A JOB_SHARE line
 # ("job_share_blend": the item's close-match unit price blended with the same item's own share of the job;
 # "job_share": the item's own share alone) counts as same-item, as the token_close line it replaces.  Without
@@ -2016,9 +2030,12 @@ def production_b():
     g["PIPE_CURVE"] = None                        # agent pipecurve
     old_sc = g["SIZE_CURVE"]
     g["SIZE_CURVE"] = None                        # agent sizecurve
+    old_lv = g["P50_LEVEL"]
+    g["P50_LEVEL"] = None                         # agent megajob
     try:
         yield
     finally:
+        g["P50_LEVEL"] = old_lv
         g["SIZE_CURVE"] = old_sc
         g["PIPE_CURVE"] = old_pc
         g["CITY_LEVEL"], g["CITY_LEVEL_RECORD"] = old_cl
@@ -5457,6 +5474,12 @@ def estimate(tab, items, n_bidders, market="municipal", to_year=None,
                 "uncorrected path runs %s on this market; it moves the centre "
                 "only and does not narrow the interval"
                 % (lc, "low" if lc > 1 else "high"))
+        if P50_LEVEL:                        # P50_LEVEL (agent megajob): the schedule's class level
+            g_lv = _lvl_live(c, market, items, trace, out)
+            if g_lv is not None and abs(g_lv - 1.0) > 1e-12:
+                out["expected_low"] *= g_lv
+                out["level_correction"] = (out.get("level_correction") or 1.0) * g_lv
+                out["warnings"].append(_lvl_words(out["p50_level"], market))
     # Owner-set money goes on last: no discount and no centring belong on an
     # amount nobody estimated or bid.
     if fixed_total:
@@ -7547,6 +7570,123 @@ def _width_live(c, market, items, trace, out):
     return res
 
 
+def _lvl_cfg(market):
+    """P50_LEVEL's settings when it is on for this market, else None."""
+    cf = P50_LEVEL
+    if not cf or (market or "").strip().lower() not in cf.get("markets", ("txdot",)):
+        return None
+    return cf
+
+
+def _lvl_signals(lines):
+    """P50_LEVEL: a schedule's signals from its line records (_line_records' layout; the lines _width_signals reads):
+    NE, NL and T of its priced, covered, eligible line amounts at market level.  No bid is read."""
+    a = [z[6] for z in lines or () if z[12] and not z[11] and z[6] and z[6] > 0]
+    t = sum(a)
+    if t <= 0:
+        return {"NE": None, "NL": None, "T": None}
+    return {"NE": t * t / sum(x * x for x in a), "NL": float(len(a)), "T": t}
+
+
+def _lvl_class(cf, s):
+    """P50_LEVEL: the class of a signal dict (-1: no signal)."""
+    x = (s or {}).get(cf["sig"])
+    return -1 if x is None else bisect.bisect_right(cf["edges"], x)
+
+
+def _lvl_factor(lratios, k):
+    """P50_LEVEL: exp(-n / (n + k) x the median of a class's ln centred ratios); 1 without any."""
+    n = len(lratios)
+    if not n:
+        return 1.0
+    return math.exp(-statistics.median(lratios) * n / (n + k))
+
+
+def _lvl_published(mk, recs):
+    """P50_LEVEL: a market's published class levels (calibrate_forward(write=True); a NEW schedule and the as-of path
+    read them): recs = the market's scored lettings (date, part, owner-set, actual, key, signals), the centring the
+    published one (all of them).  The JSON string of the row's `p50_level_rule` ("" without the rule)."""
+    import json as _json
+    cf = _lvl_cfg(mk)
+    if not cf or not recs:
+        return ""
+    lc = _centre([(c, fx, w) for _, c, fx, w, _, _ in recs])
+    ncls = len(cf["edges"]) + 1
+    by = collections.defaultdict(list)
+    for _, c, fx, w, _, s in recs:
+        by[_lvl_class(cf, s)].append(math.log((c * lc + fx) / w))
+    g = [(_lvl_factor(by.get(c_, []), float(cf["k"])) if c_ >= int(cf["from_class"]) else 1.0)
+         for c_ in range(ncls)]
+    return _json.dumps({"sig": cf["sig"], "edges": [float(x) for x in cf["edges"]],
+                        "from_class": int(cf["from_class"]), "k": float(cf["k"]),
+                        "g": [round(x, 9) for x in g], "n": [len(by.get(c_, [])) for c_ in range(ncls)]},
+                       sort_keys=True)
+
+
+def _lvl_columns(js):
+    """P50_LEVEL: the published row's numeric mirror of its `p50_level_rule` (p50_level_g0..g4 the class levels,
+    p50_level_e0..e3 the edges; "" where unused), for train_test_guard's cell-by-cell check.  The same columns on
+    every row."""
+    import json as _json
+    pub = _json.loads(js) if js else {}
+    g, e = pub.get("g") or [], pub.get("edges") or []
+    out = {}
+    for c in range(5):
+        out["p50_level_g%d" % c] = g[c] if c < len(g) else ""
+    for c in range(4):
+        out["p50_level_e%d" % c] = e[c] if c < len(e) else ""
+    return out
+
+
+def _lvl_live(c, market, items, trace, out):
+    """P50_LEVEL, estimate(): the schedule's class level from the published calibration row's `p50_level_rule`
+    (None without it); out["p50_level"] says which class and why.  The signals are read from the lines
+    _width_live_signals reads (one per schedule key).  The as-of path reads the same published row (ft.calib)."""
+    import json as _json
+    cf = _lvl_cfg(market)
+    raw = c.get("p50_level_rule") if cf else None
+    if not raw:
+        return None
+    try:
+        pub = _json.loads(raw)
+    except ValueError:
+        return None
+    if pub.get("sig") != cf["sig"]:
+        return None
+    agg = collections.OrderedDict()
+    for it, t in zip(items, trace):
+        if t.get("uncovered") or t.get("fixed_amount") or not t.get("price"):
+            continue
+        fam, un = it.get("family"), it.get("unit")
+        dn = it.get("description") or ""
+        if scope_lump_sum(fam, un, dn):
+            continue
+        q = t.get("quantity_effective") or (_f(it.get("quantity"), 0.0) or 0.0)
+        if q <= 0:
+            continue
+        k = (fam, un, it.get("size_bucket"), qty_shape.band_of(_f(it.get("quantity"), 0.0) or 0.0), dn)
+        agg[k] = agg.get(k, 0.0) + t["price"] * q
+    s = _lvl_signals([[None] * 6 + [v, None, None, None, "", False, True] for v in agg.values()])
+    x = s.get(pub["sig"])
+    cls = -1 if x is None else bisect.bisect_right(pub["edges"], x)
+    ok = 0 <= cls < len(pub["g"])
+    g = float(pub["g"][cls]) if ok else 1.0
+    out["p50_level"] = {"signal": pub["sig"], "value": x, "class": cls, "of": len(pub["g"]), "factor": g,
+                        "lettings": (pub.get("n") or [None] * len(pub["g"]))[cls] if ok else None}
+    return g
+
+
+def _lvl_words(pl, market):
+    """P50_LEVEL: the estimate's one-sentence note on the class level."""
+    sig, x = pl.get("signal"), pl.get("value") or 0.0
+    what = ({"NE": "whose cost spreads over many lines (about %.0f lines' worth)" % x,
+             "NL": "with many priced lines (%.0f)" % x,
+             "T": "this large ($%.1fM at market prices)" % (x / 1e6)}).get(sig, "of this kind")
+    return ("P50, P70 and P80 x%.4f: earlier %s jobs %s came in above the market's centre (%s earlier jobs)"
+            % (pl.get("factor") or 1.0, "TxDOT" if (market or "").strip().lower() == "txdot" else "city", what,
+               pl.get("lettings")))
+
+
 def calibrate_forward(write=True, per_letting=None, fitted=None):
     """The interval, measured as a NEW letting meets it: every letting priced
     by estimate() itself on ForwardTables at its own date (reference cells,
@@ -7681,6 +7821,7 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
     trips = collections.defaultdict(list)
     unc_mk, nc_mk = collections.Counter(), collections.Counter()  # coverage
     wtrips = collections.defaultdict(list)       # WIDTH_RULE (agent width)
+    ltrips = collections.defaultdict(list)       # P50_LEVEL (agent megajob)
     ft_d, ft = None, None
     for pk in todo:
         D = avail.get(pk, NEVER)
@@ -7785,6 +7926,11 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                                  collections.defaultdict(lambda: True, ok)),
                                    cm_.get("cmp"), cm_.get("n_comps"), bp)
             wtrips[mk].append((D, bp, fixed, cv["actual_low"], pk, wsig_))
+        lsig_ = None
+        if _lvl_cfg(mk):                     # P50_LEVEL (agent megajob): the pre-bid signals
+            lsig_ = _lvl_signals(_line_records(d, sched, items, keys, r["trace"], unc,
+                                               collections.defaultdict(lambda: True, ok)))
+            ltrips[mk].append((D, bp, fixed, cv["actual_low"], pk, lsig_))
         if tfs is not None:
             # round 31: this letting's eligible priced lines, ln(median bid /
             # ours) by tier, weighted by their share of our amount (ours
@@ -7857,6 +8003,8 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                                              r["trace"], unc, ok)
             if wsig_ is not None:            # WIDTH_RULE (agent width)
                 rec["width_sig"] = wsig_
+            if lsig_ is not None:            # P50_LEVEL (agent megajob)
+                rec["lvl_sig"] = lsig_
             per_letting.append(rec)
 
     rows_out = []
@@ -7945,6 +8093,11 @@ def calibrate_forward(write=True, per_letting=None, fitted=None):
                 [r_ for r_ in (b_pl or []) if r_["market"] == mk_],
                 _f(row.get("not_under_level")) or GUARD_TARGET)
             row.update(_width_columns(row["width_rule"]))
+    if P50_LEVEL:                            # P50_LEVEL (agent megajob): a NEW schedule's class levels
+        for row in rows_out:
+            mk_ = row["market"]
+            row["p50_level_rule"] = _lvl_published(mk_, ltrips.get(mk_, []))
+            row.update(_lvl_columns(row["p50_level_rule"]))
     if per_letting is not None:
         forward_scores(per_letting, b_records=b_pl)
     if write and t1 is not None:
@@ -8109,6 +8262,8 @@ def forward_scores(per_letting, guard=True, b_records=None):
                  for mk in {r["market"] for r in b_records}}
     sig_w = ({r["project_key"]: r.get("width_sig") for r in per_letting}
              if WIDTH_RULE else None)          # WIDTH_RULE (agent width)
+    sig_l = ({r["project_key"]: r.get("lvl_sig") for r in per_letting}
+             if P50_LEVEL else None)           # P50_LEVEL (agent megajob)
     for market in sorted({r["market"] for r in per_letting}):
         by = {r["project_key"]: r for r in per_letting if r["market"] == market}
         trip = sorted((r["date"], r["bid_part"], r["owner_fixed"],
@@ -8139,7 +8294,19 @@ def forward_scores(per_letting, guard=True, b_records=None):
                         if P70_RULE and market in P70_RULE["markets"] else None)
                 wr_ = (_width_at(market, D, trip, i, lc, rs, bc, bpath.get(market), sig_w)
                        if (WIDTH_RULE and bc is not None) else {})   # WIDTH_RULE (agent width)
+                lv_cf = _lvl_cfg(market) if sig_l is not None else None
+                lv_by = None
+                if lv_cf is not None:            # P50_LEVEL (agent megajob): the earlier lettings' ratios by class
+                    lv_by = collections.defaultdict(list)
+                    for _, c0_, fx0_, w0_, k0_ in trip[:i]:
+                        lv_by[_lvl_class(lv_cf, sig_l.get(k0_))].append(math.log((c0_ * lc + fx0_) / w0_))
                 for d, c, fx, w, k in trip[i:j]:
+                    lv_g = lv_c = None
+                    if lv_by is not None:        # P50_LEVEL: the class level on the modelled part
+                        lv_c = _lvl_class(lv_cf, sig_l.get(k))
+                        if lv_c >= int(lv_cf["from_class"]):
+                            lv_g = _lvl_factor(lv_by.get(lv_c, []), float(lv_cf["k"]))
+                            c = c * lv_g
                     p50 = (c * lc + fx) / w
                     p80_ = ((c * lc / p + fx) / w if FACE_VALUE_FIXED
                             else p50 / p)
@@ -8152,6 +8319,8 @@ def forward_scores(per_letting, guard=True, b_records=None):
                         _width_apply(by[k], wr_, sig_w.get(k), c, lc, fx, w, p, p70r, rs)
                     if bc is not None:
                         by[k]["p80_from_b"] = True
+                    if lv_g is not None:        # P50_LEVEL (agent megajob)
+                        by[k].update({"lvl_class": lv_c, "lvl_g": lv_g, "lvl_n": len(lv_by.get(lv_c, []))})
                     got.append(by[k])
                     errs.append(p80_ < 1.0)
                 if guard:
@@ -8653,6 +8822,18 @@ def _selftest():
         (k13["scope"], k13["n_used"], round(k13["share"], 6), round(k13["w"], 6)),
         ("near", 20, round(math.exp(statistics.median(l13e[20:])), 6),
          round(v13e / (v13e + statistics.variance(l13e[20:])), 6)))
+
+    # 13f agent megajob: P50_LEVEL's signals, class and level
+    s13f = _lvl_signals([[None] * 6 + [a_, None, None, None, "k", False, True] for a_ in (100.0, 100.0, 200.0)]
+                        + [[None] * 6 + [50.0, None, None, None, "k", True, True]])
+    chk("13f p50 level: NE, NL, T of the priced covered lines",
+        (round(s13f["NE"], 6), s13f["NL"], s13f["T"]), (round(400.0 ** 2 / 60000.0, 6), 3.0, 400.0))
+    cf13f = {"sig": "NL", "edges": (2.0, 5.0)}
+    chk("13f p50 level: the class (no signal: -1)", (_lvl_class(cf13f, s13f), _lvl_class(cf13f, {"NL": None})),
+        (1, -1))
+    chk("13f p50 level: g = exp(-n / (n + k) x median ln r); none: 1",
+        (round(_lvl_factor([math.log(0.8), math.log(0.9), math.log(1.2)], 20.0), 9), _lvl_factor([], 20.0)),
+        (round(math.exp(-math.log(0.9) * 3 / 23.0), 9), 1.0))
 
     # 14 a year past the index's last row is carried flat -- never priced
     #    at its vintage with the escalation silently dropped -- and said so

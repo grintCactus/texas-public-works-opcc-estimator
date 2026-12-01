@@ -81,9 +81,10 @@ FORBIDDEN_INPUTS = ("opcc", "opcc_total", "engineer_estimate",
 #: 2026-11-29: test with the expected bidders, not the count as bid). From
 #: handoff/scratchpad/p50fix/round22/install/acc_for_ui.py on the installed code's
 #: forward run with BIDDER_COUNT = "ef" (the page's "auto" path: N1's count with the
-#: expected discount): batch 11, 2026-12-01, p50fix/agent_sharebig/fwd/fwd_WERR_ef.json
-#: (= the installed code's own run p50fix/batch11/fwd/fwd_WERR_installed_ef.json; figures in
-#: p50fix/batch11/score/acc_for_ui_WERR_ef.json) -- TxDOT job-share items with the blend weight
+#: expected discount): batch 12, 2026-12-01, p50fix/agent_megajob/fwd/fwd_LV_NE20_ef.json
+#: (= the installed code's own run p50fix/batch12/fwd/fwd_LVNE20_installed_ef.json; figures in
+#: p50fix/batch12/score/acc_for_ui_LVNE20_ef.json) -- TxDOT schedules with many lines (NE >= 20)
+#: levelled by their class's forward centring; on top of batch 11 -- TxDOT job-share items with the blend weight
 #: read within the job's size class; on top of batch 10 -- city manholes, box culverts and paving layers
 #: bounded by forward size curves (a price more than 2x off the curve takes the curve); on top of
 #: batch 9 -- city pipe installation lines bounded by a
@@ -110,12 +111,12 @@ MARKET_ACCURACY = {
                            "unit-priced lines (no lump sums or not-covered items)",
                   "lettings": 236, "p50_median_error": 0.172,
                   "p80_under": 0.131, "median_overshoot": 0.395,
-                  "as_of": "2026-12-01 (expected bidders; batches 4-11 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
-              "lettings": 802, "p50_median_error": 0.137,
-              "p80_under": 0.140, "median_overshoot": 0.299,
-              "as_of": "2026-12-01 (expected bidders; batches 4-11 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "lettings": 802, "p50_median_error": 0.136,
+              "p80_under": 0.135, "median_overshoot": 0.307,
+              "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward
@@ -125,7 +126,7 @@ MARKET_ACCURACY = {
 #: MARKET_ACCURACY after every data build.
 UNDER_CURVE = {
     "municipal": [[0.8, 0.7754], [0.85, 0.6907], [0.9, 0.5975], [0.95, 0.5169], [1.0, 0.4195], [1.05, 0.339], [1.1, 0.2797], [1.15, 0.2246], [1.2, 0.1864], [1.25, 0.1483], [1.3, 0.1229], [1.35, 0.0932], [1.4, 0.0678], [1.45, 0.0551], [1.5, 0.0551], [1.55, 0.0508], [1.6, 0.0508], [1.65, 0.0466], [1.7, 0.0466], [1.75, 0.0381], [1.8, 0.0381], [1.85, 0.0339], [1.9, 0.0212], [1.95, 0.0212], [2.0, 0.0169]],
-    "txdot": [[0.8, 0.8292], [0.85, 0.7631], [0.9, 0.6808], [0.95, 0.5835], [1.0, 0.4838], [1.05, 0.4077], [1.1, 0.3055], [1.15, 0.2406], [1.2, 0.1721], [1.25, 0.1409], [1.3, 0.1085], [1.35, 0.0786], [1.4, 0.0611], [1.45, 0.0499], [1.5, 0.0387], [1.55, 0.0324], [1.6, 0.0274], [1.65, 0.0224], [1.7, 0.0162], [1.75, 0.0137], [1.8, 0.0125], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
+    "txdot": [[0.8, 0.8267], [0.85, 0.7556], [0.9, 0.6733], [0.95, 0.5711], [1.0, 0.4688], [1.05, 0.3865], [1.1, 0.2868], [1.15, 0.2269], [1.2, 0.1633], [1.25, 0.1322], [1.3, 0.1035], [1.35, 0.0761], [1.4, 0.0586], [1.45, 0.0486], [1.5, 0.0374], [1.55, 0.0324], [1.6, 0.0262], [1.65, 0.0212], [1.7, 0.015], [1.75, 0.0112], [1.8, 0.0112], [1.85, 0.01], [1.9, 0.01], [1.95, 0.01], [2.0, 0.0087]],
 }
 for _mk, _c in UNDER_CURVE.items():
     MARKET_ACCURACY[_mk]["under_curve"] = _c
