@@ -57,7 +57,8 @@ its own matching P70 calibration.
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python deploy/tools/fetch_bundle.py        # data/ <- the public bundle (21 MB download, 350 MB unpacked)
+.venv/bin/python deploy/tools/fetch_bundle.py        # data/ <- the public bundle (71 MB download, 414 MB unpacked)
+.venv/bin/python deploy/tools/fetch_model.py         # models/ <- the semantic tier's text model (133 MB, SHA-256 checked)
 .venv/bin/python ui/run.py                           # try it: http://127.0.0.1:8017/
 .venv/bin/python deploy/tools/assemble_space.py      # deploy/space; must end with "scan CLEAN"
 bash deploy/tools/check_package.sh                   # must end with "RESULT: IDENTICAL in 400 schedules"
@@ -85,7 +86,8 @@ A working copy that ran `src/rebuild_all.sh` has the full tables in `data/clean`
 ```bash
 # 1. only when the code started reading a new data file: record what the server opens
 .venv/bin/python deploy/tools/trace_reads.py . deploy/tools/trace_production.json --samples <folder with a few public csv/xlsx/pdf samples>
-# 2. the public bundle: rows with source_set == "external" only, every cell scanned (about 2.5 minutes)
+# 2. the public bundle: rows with source_set == "external" only, every cell scanned, and the semantic
+#    tier's index written from the bundle's own descriptions (about 3 minutes)
 .venv/bin/python deploy/tools/build_bundle.py deploy/tools/trace_production.json
 # 3. the package, from that bundle (about 2 minutes)
 .venv/bin/python deploy/tools/assemble_space.py
@@ -104,6 +106,8 @@ What `build_bundle.py` guarantees:
 - a table with a `source_set` column keeps its `external` rows only (private test rows and the locked public test set are dropped);
 - `project_metadata.csv` keeps the rows of shipped lettings only;
 - every other table is derived from external rows only and is copied whole, with the reason recorded in the manifest;
+- the semantic tier's description index (`semantic_desc_index.json` and `semantic_desc_vectors.npy`) is not copied: it is written from the bundle's own `master_panel.csv` after the scan, each vector taken from the working copy's index (a stand-in text is embedded afresh), so it names public descriptions only. `assemble_space.py` then adds the text model itself (`models/bge-small-en-v1.5`, checked against the SHA-256 in `deploy/tools/fetch_model.py`);
+- `data/local_config.json`, the working copy's private configuration, is read by the working copy's server and never ships;
 - every cell is scanned against the machine's private patterns; a hit is replaced by a neutral stand-in, the same one everywhere, so keys stay keys. The manifest records counts, never the text.
 
 ## The server
@@ -111,7 +115,7 @@ What `build_bundle.py` guarantees:
 - **What it is.** A VM with 2 ARM cores and 12 GB of memory (Oracle Cloud "Always Free" Ampere A1, Ubuntu). The app needs about 1.1 GB once loaded and about 1.4 GB while loading; a 512 MB free instance elsewhere is too small.
 - **Address.** `https://<public IP with dashes>.sslip.io`. Caddy gets and renews the certificate and redirects HTTP to HTTPS.
 - **First-time setup** (done once by the account owner, in the cloud console): create the VM with a public IPv4 address and the deploy key's public half; open TCP 80 and 443 (and UDP 443) in the subnet's security list; then run section A's last command. `setup.sh` installs Docker, opens the VM's own firewall, writes `.env`, builds and starts both containers and waits for HTTPS. It is safe to run again.
-- **Containers.** Read-only root file system, `/tmp` in memory, all Linux capabilities dropped, an unprivileged user, a 4 GB memory limit. The app port is reachable only through Caddy. Both restart after a reboot.
+- **Containers.** Read-only root file system, `/tmp` in memory, all Linux capabilities dropped, an unprivileged user, a 6 GB memory limit (4 GB until 2026-12-01). The app port is reachable only through Caddy. Both restart after a reboot.
 - **Access code** (optional, letters and digits): `ssh ... "cd ~/opcc/oracle && sudo DEMO_ACCESS_CODE='<code>' ./setup.sh"`; remove it with an empty value. Never write a real code into a file or the repository.
 - **Logs:** `ssh ... "cd ~/opcc/oracle && sudo docker compose logs -f app"`. **Stop:** `... sudo docker compose down`.
 - **Cost.** The VM is inside the provider's free allowance. Keep it that way: create nothing that is not marked free, and keep the budget alert the owner set. Idle free instances can be reclaimed on a free-tier account; the owner's account is pay-as-you-go to avoid that.
@@ -119,7 +123,7 @@ What `build_bundle.py` guarantees:
 ## After a deploy
 
 1. `curl https://<site>/api/health` answers.
-2. `python deploy/tools/live_check.py https://<site> --expect-p50 679232.32 --expect-p70 792771.47 --expect-p80 885433.95` checks all three percentiles on the public fixture. Run it against `http://127.0.0.1:8017` with the same expectations.
+2. `python deploy/tools/live_check.py https://<site> --expect-p50 681349.42 --expect-p70 760845.61 --expect-p80 886564.21` checks all three percentiles on the public fixture. Run it against `http://127.0.0.1:8017` with the same expectations.
 3. Note the deploy (date, commit, bundle tag) in `docs/HANDOFF.md` under "Deploy log".
 
 ## Other hosts

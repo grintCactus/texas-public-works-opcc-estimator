@@ -11,6 +11,9 @@ What goes in (the server's run-time files only):
          not ui/.cache, ui/.inbox or ui/.local;
   data/  the public data bundle: data/clean/*.csv, source_links.json and a
          public manifest;
+  models/ the semantic tier's text model (two files, checked against the
+         SHA-256 pinned in deploy/tools/fetch_model.py), when the bundle
+         carries the tier's index;
   and the package files kept in deploy/package/ (Dockerfile, .dockerignore,
   .gitattributes, requirements.txt, README.md).
 
@@ -44,6 +47,7 @@ REPO = os.path.dirname(os.path.dirname(TOOLS))
 sys.path.insert(0, TOOLS)
 import scan_public as sp  # noqa: E402
 import public_p70  # noqa: E402
+import fetch_model  # noqa: E402
 
 csv.field_size_limit(10 ** 9)
 
@@ -173,6 +177,16 @@ def main(argv=None):
                           "%s: %d" % kv for kv in sorted(bad.items()))))
                 return 1
 
+    # the semantic tier's index ships: its text model must, the pinned one
+    semantic = [f for f in files if f in ("semantic_desc_index.json",
+                                          "semantic_desc_vectors.npy")]
+    if semantic:
+        bad = fetch_model.problems()
+        if bad:
+            print("STOP: models/%s: %s -- run deploy/tools/fetch_model.py"
+                  % (fetch_model.NAME, ", ".join("%s %s" % fw for fw in bad)))
+            return 2
+
     if os.path.isdir(space):
         shutil.rmtree(space)
     os.makedirs(space)
@@ -193,6 +207,17 @@ def main(argv=None):
         os.makedirs(os.path.dirname(d), exist_ok=True)
         shutil.copy2(os.path.join(REPO, "ui", f), d)
         rep["ui"][f] = md5(d)
+
+    if semantic:
+        dm = os.path.join(space, "models", fetch_model.NAME)
+        os.makedirs(dm)
+        rep["models"] = {}
+        for f in sorted(fetch_model.FILES):
+            shutil.copy2(os.path.join(fetch_model.model_dir(), f),
+                         os.path.join(dm, f))
+            rep["models"][f] = md5(os.path.join(dm, f))
+        with open(os.path.join(dm, "SOURCE.txt"), "w", encoding="utf-8") as fh:
+            fh.write(fetch_model.SOURCE_TXT)
 
     dd = os.path.join(space, "data", "clean")
     os.makedirs(dd)

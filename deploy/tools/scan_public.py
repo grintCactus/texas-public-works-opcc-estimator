@@ -22,6 +22,15 @@ Parquet files are decoded (column names, schema metadata and every value
 rendered as text), because compressed pages hide strings from a byte scan.
 .xlsx / .zip / .gz are opened and their members scanned. Output is counts
 only: no matched text, no row content.
+
+Two binary kinds are read for what they are, because their raw bytes are
+numbers that decode to random letters (and so to chance pattern matches):
+  * a .npy array whose dtype is numeric (bool, integer, float): its header is
+    scanned and the array is checked to hold exactly those numbers; any other
+    .npy (strings, objects, records) is scanned byte for byte as before;
+  * a file byte-identical to a pinned public download (the SHA-256 digests in
+    deploy/tools/fetch_model.py: the semantic tier's text model) is counted as
+    "pinned" and its contents are not scanned; its path is.
 """
 
 from __future__ import annotations
@@ -124,6 +133,49 @@ def _parquet_texts(path):
         yield "column:" + name, "\n".join(vals)
 
 
+def _npy_numeric_header(data):
+    """The header of a .npy array that holds numbers only (bool, integer or
+    float dtype, the file exactly header + values); None for any other .npy,
+    which is then scanned byte for byte."""
+    try:
+        import numpy as np
+        from numpy.lib import format as npf
+        bio = io.BytesIO(data)
+        ver = npf.read_magic(bio)
+        if ver == (1, 0):
+            shape, fortran, dtype = npf.read_array_header_1_0(bio)
+        elif ver == (2, 0):
+            shape, fortran, dtype = npf.read_array_header_2_0(bio)
+        else:
+            return None
+        if dtype.hasobject or dtype.names or dtype.kind not in "biuf":
+            return None
+        if len(data) - bio.tell() != int(np.prod(shape)) * dtype.itemsize:
+            return None
+        return data[:bio.tell()].decode("latin-1")
+    except Exception:  # noqa: BLE001 - not a readable array: scan the bytes
+        return None
+
+
+def _pinned_public():
+    """{(size, SHA-256)} of pinned public downloads (deploy/tools/fetch_model.py)."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fetch_model
+        return {(v[1], v[2]) for v in fetch_model.FILES.values()}
+    except Exception:  # noqa: BLE001 - no pins: every file is scanned
+        return set()
+
+
+def _sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
 def _texts(path, data=None, name=None):
     """(part, text) pairs for one file (or archive member)."""
     name = name or path
@@ -134,6 +186,11 @@ def _texts(path, data=None, name=None):
     if data is None:
         with open(path, "rb") as fh:
             data = fh.read()
+    if low.endswith(".npy"):
+        head = _npy_numeric_header(data)
+        if head is not None:
+            yield "npy-header", head
+            return
     if low.endswith((".xlsx", ".xlsm", ".docx", ".zip")):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -188,7 +245,8 @@ def _token_kinds(path, hits):
 
 def scan(roots, detail=False):
     report = {"files": 0, "bytes": 0, "hits": {}, "files_with_hits": {},
-              "detail": []}
+              "detail": [], "pinned": []}
+    pins = _pinned_public()
     for root in roots:
         root = os.path.abspath(root)
         walk = (os.walk(root) if os.path.isdir(root) else
@@ -208,8 +266,12 @@ def scan(roots, detail=False):
                 file_hits = []
                 for cat, s, e in find(rel):
                     file_hits.append((cat, "path", None, None))
+                size = os.path.getsize(p)
+                pinned = any(size == n for n, _ in pins) and (size, _sha256(p)) in pins
+                if pinned:
+                    report["pinned"].append(rel)
                 try:
-                    for part, text in _texts(p):
+                    for part, text in ([] if pinned else _texts(p)):
                         hs = find(text)
                         kinds = (_token_kinds(p, hs) if detail and hs and
                                  p.endswith(".py") and part == "bytes"
@@ -257,6 +319,11 @@ def main(argv=None):
                 print("  detail: %s | %s | %s | line %s | %s"
                       % (d["file"], d["category"], d.get("part"),
                          d.get("line"), d.get("token")))
+    if r["pinned"]:
+        print("pinned public : %d file(s) identical to a pinned download, contents not scanned"
+              % len(r["pinned"]))
+        for f in r["pinned"]:
+            print("           %s" % f)
     print("RESULT        : %s" % ("CLEAN" if r["clean"] else
                                   "HITS (%d)" % r["gate_hits"]))
     if a.json:

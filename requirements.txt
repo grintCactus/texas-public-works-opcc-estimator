@@ -26,3 +26,6 @@ tzdata==2025.3
 pyobjc-framework-Vision; sys_platform == "darwin"
 pyobjc-framework-Quartz; sys_platform == "darwin"
 rapidocr-onnxruntime==1.4.4
+# The semantic same-item tier's text model runs on onnxruntime (src/semantic_embed.py;
+# the model itself: deploy/tools/fetch_model.py).
+onnxruntime==1.32.0

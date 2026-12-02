@@ -18,7 +18,12 @@ data/clean files (nothing is guessed):
     external;
   * the harvest manifests' source links (data/external/**/_manifest*.csv,
     which do not ship) are written to source_links.json by the UI's own
-    reader, ui/lettings.load_manifest_links(), for the public lettings only.
+    reader, ui/lettings.load_manifest_links(), for the public lettings only;
+  * the semantic tier's description index (semantic_desc_index.json and
+    semantic_desc_vectors.npy) is not copied: it is written from the
+    bundle's own master_panel.csv, so it names public descriptions only;
+  * data/local_config.json (the working copy's private configuration) is
+    read by the working copy's server and never ships.
 
 Then every cell is scanned (deploy/tools/scan_public.py). A hit is fixed,
 never shipped:
@@ -101,7 +106,21 @@ DERIVED = {
         "all external)",
     "estimator_tier_factors.csv": "calibrate_forward: per-tier ln(median bid "
         "/ our price) over the forward-scored external lettings",
+    # 2026-11-29 evening (as-of pricing of a past bid date): the same pass's
+    # dated notes; columns date, market, tier, weight, x -- no letting key
+    "estimator_tier_notes.csv": "calibrate_forward: the dated per-tier "
+        "notes behind estimator_tier_factors.csv, from the same forward pass "
+        "over external lettings; AsOfSource reads the factors as they stood "
+        "on a past bid date",
 }
+#: Files under data/ the working copy's server opens that never ship:
+#: src/local_config.py's private configuration (the package runs without it,
+#: on public data alone).
+PRIVATE = ("data/local_config.json",)
+#: The semantic same-item tier's description index (src/semantic_embed.py).
+#: It is not a table and is not copied: semantic_index() writes it from the
+#: bundle's own master_panel.csv (public rows only, after the scan).
+SEMANTIC = ("semantic_desc_index.json", "semantic_desc_vectors.npy")
 EMPLOYER_STAND_IN = "Design Engineer"
 STAND_INS = ["redacted", "withheld", "omitted", "removed", "elided", "masked"]
 NUM = re.compile(r"^(-?)(\d*)\.(\d+)(?:[eE]([-+]?\d+))?$")
@@ -290,6 +309,58 @@ def nonexternal_keys():
     return (keys | files) - ext - ext_files, ext
 
 
+def semantic_index(out_clean):
+    """The bundle's semantic index: every description (stripped desc_norm) of
+    the bundle's master_panel.csv -- public rows only, after the scan's
+    stand-ins -- sorted as src/semantic_embed.build writes it. Each vector is
+    the working copy's own (the same model gives the same vector); a text the
+    working copy's index lacks (a stand-in) is embedded afresh. Returns the
+    manifest entries, or None (STOP)."""
+    import numpy as np
+    sys.path.insert(0, os.path.join(REPO, "src"))
+    import semantic_embed as se
+    panel = os.path.join(out_clean, "master_panel.csv")
+    if not os.path.exists(panel):
+        print("STOP: the server reads the semantic index but the bundle has "
+              "no master_panel.csv to build it from")
+        return None
+    ip0 = os.path.join(CLEAN, se.INDEX_NAME)
+    if os.path.getmtime(ip0) < os.path.getmtime(os.path.join(CLEAN, "master_panel.csv")):
+        print("STOP: data/clean/%s is older than master_panel.csv -- run "
+              "python -B src/semantic_embed.py build first" % se.INDEX_NAME)
+        return None
+    descs = se.panel_descriptions(out_clean)
+    with open(ip0, encoding="utf-8") as fh:
+        have = {d: i for i, d in enumerate(json.load(fh))}
+    E = np.load(os.path.join(CLEAN, se.VECTORS_NAME), mmap_mode="r")
+    new = [d for d in descs if d not in have]
+    if new and not se.available():
+        print("STOP: %d bundle descriptions need a vector and the model "
+              "(models/bge-small-en-v1.5, onnxruntime) is missing" % len(new))
+        return None
+    fresh = dict(zip(new, se.Embedder().embed(new))) if new else {}
+    out = np.empty((len(descs), E.shape[1]), dtype=np.float32)
+    for i, d in enumerate(descs):
+        out[i] = E[have[d]] if d in have else fresh[d]
+    ip = os.path.join(out_clean, se.INDEX_NAME)
+    vp = os.path.join(out_clean, se.VECTORS_NAME)
+    with open(ip, "w", encoding="utf-8") as fh:
+        json.dump(descs, fh)
+    np.save(vp, out)
+    rule = ("semantic tier index: the descriptions of the bundle's "
+            "master_panel.csv (public rows only, after the scan); vectors "
+            "from the working copy's index, a stand-in text embedded afresh")
+    res = {}
+    for p in (ip, vp):
+        res["data/clean/" + os.path.basename(p)] = {
+            "rule": rule, "rows_out": len(descs), "reused": len(descs) - len(new),
+            "embedded": len(new), "bytes": os.path.getsize(p), "md5": md5(p)}
+        print("%-36s %9d descriptions (%d embedded afresh)  %8.1f MB"
+              % (os.path.basename(p), len(descs), len(new),
+                 os.path.getsize(p) / 1e6))
+    return res
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("trace")
@@ -302,9 +373,11 @@ def main(argv=None):
     # at installation. A local custom trial never enters a release archive.
     clean = sorted(p for p in opened if p.startswith("data/clean/")
                    and p != "data/clean/" + public_p70.NAME)
+    sem = [p for p in clean if os.path.basename(p) in SEMANTIC]
+    clean = [p for p in clean if p not in sem]
     other = sorted(p for p in opened if not p.startswith("data/clean/"))
     manifests = [p for p in other if os.path.basename(p).startswith("_manifest")]
-    unexpected = [p for p in other if p not in manifests]
+    unexpected = [p for p in other if p not in manifests and p not in PRIVATE]
     if unexpected:
         print("STOP: the server read data files outside data/clean that are "
               "not harvest manifests: %d (see the trace)" % len(unexpected))
@@ -356,6 +429,13 @@ def main(argv=None):
         print("%-36s %9d -> %9d rows  %8.1f MB  changed %d  dropped %s"
               % (name, st["rows_in"], st["rows_out"], st["bytes"] / 1e6,
                  st["rows_changed"], st["dropped_by_rule"] or "-"))
+
+    # the semantic tier's index, from the bundle's own (public, scanned) panel
+    if sem:
+        st = semantic_index(out_clean)
+        if st is None:
+            return 2
+        files.update(st)
 
     # the harvest manifests' links, by the UI's own reader, public lettings only
     sys.path.insert(0, os.path.join(REPO, "ui"))

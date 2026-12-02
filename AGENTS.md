@@ -46,7 +46,8 @@ Python 3.12, macOS or Linux.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 sh deploy/tools/install_hooks.sh
-.venv/bin/python deploy/tools/fetch_bundle.py     # public data bundle -> data/clean (21 MB download)
+.venv/bin/python deploy/tools/fetch_bundle.py     # public data bundle -> data/clean (about 70 MB download)
+.venv/bin/python deploy/tools/fetch_model.py      # the semantic tier's text model -> models/ (133 MB, SHA-256 checked)
 .venv/bin/python ui/run.py --no-browser           # http://127.0.0.1:8017/ ; ready about 10 s after start
 ```
 

@@ -1,4 +1,4 @@
-# Only src/, ui/, data/ and requirements.txt go into the image.
+# Only src/, ui/, data/, models/ and requirements.txt go into the image.
 .git
 .gitattributes
 README.md

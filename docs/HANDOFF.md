@@ -3,7 +3,15 @@
 Written 2026-11-21 for whoever maintains this project next; updated 2026-11-22 for rounds 21–27 (this working copy only: GitHub main is 929cef7, without them). `AGENTS.md` holds the standing rules and the commands; this file says where the project stands, what is and is not in this repository, what is owed, and what to do first. The long records are in `docs/HISTORY.md` (what was tried), `docs/METHOD.md` (how it works) and `docs/DATA.md` (where the data comes from).
 Written 2026-11-21 and updated 2026-11-23 for whoever maintains this project next. `AGENTS.md` holds the standing rules and commands. `docs/HISTORY.md` records the experiments, `docs/METHOD.md` describes the methods, and `docs/DATA.md` describes the sources.
 
-## Status, 2026-11-29: rounds 21–31 on GitHub main and the public site
+## Status, 2026-12-01: batches 3–12 and the semantic tier on GitHub main and the public site
+
+- **Published (2026-12-01 evening, at the owner's request).** The working copy's estimator (rounds 21–31 and batches 3–12, `docs/HISTORY.md`) is on GitHub main and the public site with data bundle `bundle-2026-12-01`. Batch 13 (recent similar items, `RECENT_NEAR`) did not pass rule v4 and is not in it. Deploy details: section 10.
+- **The semantic tier now ships.** The text model `models/bge-small-en-v1.5` (BAAI, MIT licence; not versioned: `deploy/tools/fetch_model.py` fetches the pinned revision and checks its SHA-256) and the description index `data/clean/semantic_desc_index.json` + `semantic_desc_vectors.npy` (in the bundle, written by `build_bundle.py` from the bundle's own public descriptions). The image installs `onnxruntime`. Without the model the tier prices only descriptions already in the index. After a data build, rebuild the working copy's index first (`python -B src/semantic_embed.py build`); `build_bundle.py` stops on an index older than `master_panel.csv`.
+- **Known answer** (section 2's fixture; municipal, 5 bidders, 2025-03-10): P50 $681,349.42, P70 $760,845.61, P80 $886,564.21 in the working copy (app and estimator identical), the package and the live site.
+- **Accuracy shown on the page** (forward, with the bid count a user would enter): city 236 lettings 2024–26, P50 median error 17.2%, P80 under 13.1%, median overshoot 39.5%; TxDOT 802 lettings 2023–26, 13.6%, 13.5%, 30.7%. On the 105 unseen DFW lettings of test batch 2 (Registration 10): P50 / low 1.15 at the median, P80 under 7.
+- **The rest of the 2026-11-29 status below still holds**, except that everything it calls local only is now published.
+
+## Status, 2026-11-29: rounds 21–31 on GitHub main and the public site (before the 2026-12-01 publish)
 
 - **Published.** On 2026-11-29 the owner asked for round 31 to go to GitHub and the public site. GitHub main now carries the merge of Codex's work (d8253a6) with rounds 21–31; the data bundle `bundle-2026-11-29` adds the round-30/31 calibration files. Rounds 32–33 and the experiments since stay local until they pass.
 - **The owner's measure since 2026-11-29.** P50 / P80 are judged on the total of the eligible lines (no lump sums, no not-covered items), every coefficient is fitted without those lines, and unit-price accuracy counts too. Rule v4: `handoff/scratchpad/p50fix/ADOPTION_RULE_V4_2026-11-29.md`; scorer `handoff/scratchpad/p50fix/round30/score/r30_score.py`; method: `docs/METHOD.md` section 2.14.
@@ -371,15 +379,15 @@ The fixture `ui/fixtures/takeoff_public_creek_bank.csv` is one public letting as
     --market municipal --bidders 5 --bid-date 2025-03-10
 ```
 
-With bundle `bundle-2026-11-29` (rounds 30–31) the app and the estimator's own entry point both give:
+With bundle `bundle-2026-12-01` (batches 3–12 and the semantic tier, published 2026-12-01; the bid date is past, so the fixture is priced as of that day from earlier bids only) the app and the estimator's own entry point both give:
 
 | | Value |
 |---|---|
-| P50 (expected low bid) | $679,232.32 |
-| P70 | $792,771.47 |
-| P80 | $885,433.95 |
+| P50 (expected low bid) | $681,349.42 |
+| P70 | $760,845.61 |
+| P80 | $886,564.21 |
 
-(With `bundle-2026-11-21` and the code before rounds 21–31: P50 $765,836.50, P70 $887,482.17, P80 $1,043,089.75.)
+(With `bundle-2026-11-29b` and the code of 2026-11-29 evening: P50 $677,378.51, P70 $791,085.14, P80 $871,228.63. With `bundle-2026-11-29` and the code before 2026-11-29 evening: P50 $679,232.32, P70 $792,771.47, P80 $885,433.95. With `bundle-2026-11-21` and the code before rounds 21–31: P50 $765,836.50, P70 $887,482.17, P80 $1,043,089.75.)
 
 and the check ends with `IDENTICAL`. Different numbers mean a different bundle or changed pricing code: find out which before going on.
 
@@ -395,8 +403,9 @@ and the check ends with `IDENTICAL`. Different numbers mean a different bundle o
 
 **Published elsewhere**
 
-- **The public data bundle**: the built tables the app reads, public lettings only (350 MB unpacked). A release asset of this repository; `deploy/bundle.lock.json` pins it and `deploy/tools/fetch_bundle.py` gets it.
+- **The public data bundle**: the built tables the app reads, public lettings only (414 MB unpacked, 71 MB to download). A release asset of this repository; `deploy/bundle.lock.json` pins it and `deploy/tools/fetch_bundle.py` gets it.
 - **The original public documents**: https://github.com/grintCactus/texas-public-works-bid-tabs (bid tabulations and award documents, with each file's source page).
+- **The semantic tier's text model**: BAAI/bge-small-en-v1.5 (MIT licence) on the Hugging Face hub, at the revision pinned in `deploy/tools/fetch_model.py`, which fetches `model.onnx` and `tokenizer.json` into `models/bge-small-en-v1.5/` and checks their SHA-256. Its description index is in the data bundle.
 
 **Only on the owner's machine** (never in a repository)
 

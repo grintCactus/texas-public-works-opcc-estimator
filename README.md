@@ -23,7 +23,7 @@ The model is trained **only on public bid tabulations**. Every number it reports
 
 **Try it online:** https://129-146-109-44.sslip.io (a demo on a free cloud server; files you upload are processed and not stored, so do not upload confidential documents).
 
-Or run it on your own machine (see [Running it](#running-it)), then open http://127.0.0.1:8017/. Pricing is ready about 10 seconds after start.
+Or run it on your own machine (see [Running it](#running-it)), then open http://127.0.0.1:8017/. Pricing is ready about 20 seconds after start.
 
 1. **Enter the takeoff.**
    - No takeoff yet? Download the blank takeoff template (Excel) at the top of this step. It is laid out like the OPCC it becomes, just not filled in. Fill in one pay item per row: item no., description, units and quantity; an allowance the bid form prints a dollar amount for goes in Total Cost. Then upload the file, or paste the rows with the header row. An uploaded template brings its project name, project no. and prepared by into the worksheet and the export, and long descriptions wrap in the grid.
@@ -114,6 +114,8 @@ All figures are forward in time: each letting is priced from lettings dated befo
 | **City / municipal** (DFW), 2024–26 | 227 | **19%** | 14% | 46% | **30% / 33% / 41%** | 38% / 32% |
 
 Figures since rounds 22–29 (below). Exact values: municipal 13.66% under, 45.68% overshoot, 19.38% P50 error; TxDOT 13.61%, 30.93%, 14.59%. Before them (round 21): municipal 13.66%, 45.04%, 21.01%; TxDOT 16.10%, 31.67%, 15.94%, half of lines within 41% (cities) and 30% (TxDOT). Leaving the lump sums out narrows the spread of city estimates (mean |ln(P50 ÷ low)| 0.304 → 0.281) but barely moves the headline figures: the unit-priced lines carry nearly all of the error, and on small jobs high lump sums had partly offset low unit prices.
+
+**Batches 3–12 (2026-11-29 to 2026-12-01; published 2026-12-01 at the owner's request).** Each change was registered before it ran and adopted only under rule v4 (the eligible-line total and the unit prices, in both bidder modes, with the batch-5 robustness guards). The main ones: a semantic same-item tier (a small local text model, BAAI/bge-small-en-v1.5, finds earlier pay items that mean the same thing in other words; it never sees a price), with identity guards on size, material, method and removal; tier factors by evidence age; the expected competition discount when no bidder count is typed; a city P70 fitted on the last two years; recent prices for city same-item lines; TxDOT references across quantity-band edges, items that follow the job, quantity slopes by item family and a P50 level for the most complex schedules; size curves as a sanity bound on city pipe, manholes, box culverts and paving layers; and a past bid date priced as of that day, from earlier bids only. Forward, with the bid count a user would enter (the page's figures): city 236 lettings 2024–26, P50 median error 17.2%, P80 under the low bid 13.1%, median overshoot 39.5%; TxDOT 802 lettings 2023–26, 13.6%, 13.5%, 30.7%. On 105 DFW lettings the model had never seen (collected 2026-12-01 as a test set after development stopped, registered before scoring): P50 / low bid 1.15 at the median, P80 under the low bid on 7 (7%). Details: `docs/HISTORY.md`.
 
 **Rounds 30–31 (2026-11-29): the total of the eligible lines.** The owner's measure is now the total of every line except lump sums and not-covered items, and every fitted coefficient leaves those lines out (the competition discount, TxDOT's D1, the comparables, the price index and the reference cells; checked by tripling every excluded price: nothing moves). P70 and P80 multiply only the modelled part; amounts the estimator enters go in at face value. Round 31 corrects each city job's line-priced total by forward factors per pricing tier (lines priced from generic item-type cells ran about 2× the median bid in dollars). On the same lettings, against the code before rounds 21–31: city unit-price error (mean capped |ln|) 0.5285 → 0.4814, P50 median error 21.0% → 18.5%, P70 median deviation 29.9% → 29.7%, P80 under 13.7% → 15.9% (floor 20%), median P80 overshoot 45.0% → 45.1%; TxDOT 0.4225 → 0.3983, 15.9% → 14.5%, 18.4% → 17.3%, 16.1% → 13.5%, 31.7% → 30.9%.
 
@@ -448,7 +450,7 @@ forward calibration ── centring and the P80 divisor from earlier lettings on
 
 Published separately:
 
-- **The public data bundle:** the built tables the app reads, public lettings only (about 350 MB unpacked, 21 MB to download). It is a release asset of this repository; `deploy/tools/fetch_bundle.py` downloads and verifies it.
+- **The public data bundle:** the built tables the app reads, public lettings only (about 414 MB unpacked, 71 MB to download, the semantic tier's description index included). It is a release asset of this repository; `deploy/tools/fetch_bundle.py` downloads and verifies it.
 - **The original bid documents:** https://github.com/grintCactus/texas-public-works-bid-tabs (2,150 public bid tabulations and award documents, with each file's source page).
 
 Not included:
@@ -465,10 +467,11 @@ Requires Python 3.12 on macOS or Linux.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python deploy/tools/fetch_bundle.py     # the public data bundle -> data/clean
+.venv/bin/python deploy/tools/fetch_model.py      # the text model of the semantic tier -> models/
 .venv/bin/python ui/run.py                        # http://127.0.0.1:8017/
 ```
 
-Pricing is ready about 10 seconds after start. Reading PDF takeoffs and scanned uploads also needs `pdftotext` (poppler) and Tesseract (macOS: `brew install poppler tesseract`; Debian/Ubuntu: `apt-get install poppler-utils tesseract-ocr`).
+Pricing is ready about 20 seconds after start (a past bid date about a minute, the first time). Reading PDF takeoffs and scanned uploads also needs `pdftotext` (poppler) and Tesseract (macOS: `brew install poppler tesseract`; Debian/Ubuntu: `apt-get install poppler-utils tesseract-ocr`).
 
 Tests: `.venv/bin/python ui/run.py --test`. A known-answer check and everything else a maintainer needs are in [`docs/HANDOFF.md`](docs/HANDOFF.md). Updating the public site: [`deploy/README.md`](deploy/README.md).
 

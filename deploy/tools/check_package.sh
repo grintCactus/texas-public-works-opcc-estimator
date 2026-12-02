@@ -25,6 +25,11 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/opcc_check.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 [ -f "$SPACE/Dockerfile" ] || { echo "STOP: package is missing -- run deploy/tools/assemble_space.py"; exit 2; }
 
+# Both trees run with one fixed hash seed: since batches 3-12 a few sums add
+# floats in set / dict order, which Python randomises per process, and the
+# last bit of such a sum (about 1e-16 relative) then differs from run to
+# run. With one seed the comparison stays bit for bit.
+export PYTHONHASHSEED=0
 echo "start $(date '+%H:%M:%S')"
 cp -Rp "$SPACE" "$T/space"
 "$PY" "$ROOT/deploy/tools/identity_sweep.py" make "$T/sweep.json" --n "$N"

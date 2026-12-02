@@ -3,8 +3,9 @@
 # The same file builds on linux/arm64 (Oracle Cloud Ampere A1) and
 # linux/amd64 (Hugging Face Spaces, Render, Koyeb). Everything it copies is
 # in this folder: src/ (the estimator and the bid-tab parser), ui/ (the web
-# server, standard library only) and data/clean/ (the public data bundle:
-# public lettings only, see data/MANIFEST.json).
+# server, standard library only), data/clean/ (the public data bundle:
+# public lettings only, see data/MANIFEST.json) and models/ (the semantic
+# tier's text model, deploy/tools/fetch_model.py).
 #
 #   docker build -t opcc-estimator .
 #   docker run --rm -p 7860:7860 opcc-estimator          # http://localhost:7860
@@ -48,6 +49,9 @@ RUN set -eux; \
 COPY src/ /app/src/
 COPY ui/ /app/ui/
 COPY data/ /app/data/
+# The semantic same-item tier's text model (BAAI/bge-small-en-v1.5, MIT
+# licence, ONNX; see models/bge-small-en-v1.5/SOURCE.txt).
+COPY models/ /app/models/
 
 # Byte-compile once at build time (the app directory is read-only at run
 # time), then run as an unprivileged user (uid 1000, as Hugging Face expects).

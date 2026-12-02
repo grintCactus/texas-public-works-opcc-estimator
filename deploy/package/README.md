@@ -35,6 +35,14 @@ The price history is built only from public bid tabulations: city and county
 bid tabs and council documents, and TxDOT bid data. Nothing in this demo comes
 from private or client files.
 
+## Text model
+
+To find earlier pay items that mean the same thing in other words, the
+server runs a small text model on its own CPU: BAAI/bge-small-en-v1.5
+(MIT licence, https://huggingface.co/BAAI/bge-small-en-v1.5), in
+models/bge-small-en-v1.5 (see SOURCE.txt there). It reads item
+descriptions only and has never seen a price.
+
 ## Privacy
 
 Files you upload are processed on this server and not stored. Do not upload

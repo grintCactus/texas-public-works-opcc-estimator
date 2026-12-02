@@ -39,7 +39,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 4g
+    # 6 GB since 2026-12-01: the as-of tables of a past bid date (about 1 GB)
+    # and the semantic tier's model came in; the VM has 12 GB
+    mem_limit: 6g
     pids_limit: 512
     logging:
       driver: json-file

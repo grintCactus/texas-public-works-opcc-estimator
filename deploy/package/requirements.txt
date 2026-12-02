@@ -26,3 +26,10 @@ cryptography==50.0.2
 cffi==2.1.1
 pycparser==3.12
 PyMuPDF==1.27.1
+# The semantic same-item tier's text model (src/semantic_embed.py:
+# BAAI/bge-small-en-v1.5 in ONNX form, run on the CPU), added 2026-12-01;
+# wheels for linux/arm64 and linux/amd64 on PyPI.
+onnxruntime==1.32.0
+flatbuffers==25.12.19
+protobuf==7.36.2
+packaging==26.3

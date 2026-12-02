@@ -111,12 +111,12 @@ MARKET_ACCURACY = {
                            "unit-priced lines (no lump sums or not-covered items)",
                   "lettings": 236, "p50_median_error": 0.172,
                   "p80_under": 0.131, "median_overshoot": 0.395,
-                  "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+                  "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out)"},
     "txdot": {"label": "TxDOT (DFW counties) lettings, 2023-26, on the "
                        "unit-priced lines (no lump sums or not-covered items)",
               "lettings": 802, "p50_median_error": 0.136,
               "p80_under": 0.135, "median_overshoot": 0.307,
-              "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out; local)"},
+              "as_of": "2026-12-01 (expected bidders; batches 4-12 on rounds 30-31, size match, semantic tier, recent prices, no-price lines out)"},
 }
 
 #: How often an OPCC set at m x P50 came in under the actual low bid, forward

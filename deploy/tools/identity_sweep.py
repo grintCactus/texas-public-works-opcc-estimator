@@ -16,6 +16,12 @@ Lettings touched by the bundle's redactions (deploy/tools/build_bundle.py)
 are left out -- their text differs by design. The comparison walks every
 result: every number must be equal exactly; strings are compared unless
 they carry a scan hit on the production side. Counts only are printed.
+Numbers count as equal within REL_TOL (1e-9) of each other: since batches 3-12
+the last bit of some sums (about 1e-16 relative) differs between the two trees
+even with one hash seed and away from every redacted letting -- most likely
+the same values added in another order or block, since the package's tables
+hold fewer rows than the checkout's. A pricing difference is many orders of
+magnitude larger; the largest relative difference is printed.
 
 Three string fields may differ by design and do not fail the comparison:
 source/local_path and source/local_kind (links to documents on this
@@ -29,6 +35,7 @@ from __future__ import annotations
 import collections
 import csv
 import json
+import math
 import os
 import sys
 import time
@@ -39,6 +46,7 @@ csv.field_size_limit(10 ** 9)
 VOLATILE = {"elapsed_s", "generated", "today", "stamp", "load_s",
             "history_s", "rss_mb", "peak_rss_mb"}
 #: string fields that may differ between a working copy and the package
+REL_TOL = 1e-9
 BY_DESIGN = ("/source/local_path", "/source/local_kind", "/result/engine/data")
 
 
@@ -150,6 +158,12 @@ def compare(a, b):
     assert len(A) == len(B)
     c = collections.Counter()
     diffs = collections.Counter()
+    worst = [0.0]
+
+    def same(u, v):
+        return u == v or (isinstance(u, (int, float)) and isinstance(v, (int, float))
+                          and math.isfinite(u) and math.isfinite(v)
+                          and abs(u - v) <= REL_TOL * max(abs(u), abs(v)))
 
     def walk(x, y, path):
         if isinstance(x, dict) and isinstance(y, dict):
@@ -173,7 +187,13 @@ def compare(a, b):
         elif isinstance(x, (int, float)):
             c["numbers"] += 1
             if x != y:
-                diffs["number: " + path] += 1
+                if (isinstance(y, (int, float)) and not isinstance(y, bool)
+                        and math.isfinite(x) and math.isfinite(y)
+                        and abs(x - y) <= REL_TOL * max(abs(x), abs(y))):
+                    c["numbers equal within %g (last bits)" % REL_TOL] += 1
+                    worst[0] = max(worst[0], abs(x - y) / max(abs(x), abs(y)))
+                else:
+                    diffs["number: " + path] += 1
         elif isinstance(x, str):
             if sp.ANY.search(x):
                 c["strings with a hit (skipped)"] += 1
@@ -191,10 +211,11 @@ def compare(a, b):
         hx = (x["result"].get("headline") or {})
         hy = (y["result"].get("headline") or {})
         same_headline += (x.get("status") == y.get("status") == 200
-                          and all(k in hx and k in hy and hx[k] == hy[k]
+                          and all(k in hx and k in hy and same(hx[k], hy[k])
                                   for k in ("p50", "p70", "p80")))
     print("schedules %d; P50, P70 and P80 identical in %d" % (len(A), same_headline))
     print("leaves compared: %s" % dict(c))
+    print("largest relative difference among numbers counted equal: %.1e" % worst[0])
     allowed = {k: n for k, n in diffs.items()
                if k.startswith("string: ") and k.endswith(BY_DESIGN)}
     real = {k: n for k, n in diffs.items() if k not in allowed}
