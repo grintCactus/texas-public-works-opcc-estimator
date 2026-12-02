@@ -253,9 +253,9 @@
         <label>Project <input type="text" id="ws-project" class="cellinput"></label>
         <label>Prepared by <input type="text" id="ws-prepared" class="cellinput" placeholder="Initials"></label>
         <label>Project no. <input type="text" id="ws-projno" class="cellinput"></label>
-        <label title="Automatic unit prices round up by default. The step depends on the price. Prices you enter are kept as typed.">Round prices
+        <label title="Automatic unit prices keep one decimal by default (the nearest $0.10). Prices you enter are kept as typed.">Round prices
           <select id="ws-round">
-            <option value="up">Up to a round number</option>
+            <option value="tenth">One decimal</option>
             <option value="nearest">To the nearest round number</option>
             <option value="off">Off (exact)</option>
           </select></label>

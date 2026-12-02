@@ -446,7 +446,7 @@ class PageInteractions(unittest.TestCase):
                 page.wait_for_timeout(300)
                 self.assertTrue(shown().startswith("Ref. median ("), shown())
                 got = float(page.input_value(row + " input.yourp").replace(",", ""))
-                self.assertAlmostEqual(got, page.evaluate("p => nicePrice(p, 'up')", want), places=2)
+                self.assertAlmostEqual(got, page.evaluate("p => nicePrice(p, 'tenth')", want), places=2)
                 self.assertIn("flash", page.get_attribute(row + " input.yourp", "class"))
                 self.assertEqual(self.expanded(page, "r3"), "false")
                 # a price you type: the column says so
@@ -457,23 +457,26 @@ class PageInteractions(unittest.TestCase):
                 self.assertEqual(errors, [])
 
     def test_opcc_conventions_on_the_worksheet(self):
-        """Automatic prices round up by default; optional rounding still works;
+        """Automatic prices keep one decimal by default; optional rounding still works;
         the erosion-control assumption carries into the worksheet and
         the references show the average bid. P50/P70 guidance
         opens in the User Manual without losing the worksheet."""
         for engine in self.engines:
             with self.subTest(engine=engine):
                 page, errors = self.estimate_page(engine)
-                self.assertEqual(page.input_value("#ws-round"), "up")
+                self.assertEqual(page.input_value("#ws-round"), "tenth")
                 for k in ("r3", "r4", "r7"):
                     value = page.input_value('tr[data-line="%s"] input.yourp' % k)
                     want = page.evaluate("""k => nicePrice(S.result.lines.find(l => l.row_id === k).unit_price_p50
-                        * S.result.headline.p70_multiplier, 'up')""", k)
+                        * S.result.headline.p70_multiplier, 'tenth')""", k)
                     self.assertEqual(float(value), want)
                 self.assertEqual(page.evaluate("() => [nicePrice(48, 'up'), nicePrice(137.2, 'up'), "
                                                "nicePrice(2022, 'nearest'), nicePrice(37585, 'up'), "
-                                               "nicePrice(6.07, 'up'), nicePrice(41.3, 'off')]"),
-                                 [50, 140, 2000, 38000, 6.5, 41.3])
+                                               "nicePrice(6.07, 'up'), nicePrice(41.3, 'off'), "
+                                               "nicePrice(33.47, 'tenth'), nicePrice(33.45, 'tenth'), "
+                                               "nicePrice(48.99, 'tenth-down'), nicePrice(0.04, 'tenth'), "
+                                               "nicePrice(2.1476, 'tenth')]"),
+                                 [50, 140, 2000, 38000, 6.5, 41.3, 33.5, 33.5, 48.9, 0.04, 2.2])
                 # Engineer and vendor amounts entered before Estimate carry into the worksheet.
                 amounts = {l["row_id"]: l["your_amount"] for l in
                            page.evaluate("() => wsDoc().worksheet.lines")}
@@ -849,7 +852,7 @@ class PageInteractions(unittest.TestCase):
                 page.select_option(sel, "15")
                 page.click("#btn-estimate")
                 page.wait_for_function("() => S.result && S.ws.refsReq === S.resultReq", timeout=90000)
-                self.assertEqual(page.input_value("#ws-round"), "up")
+                self.assertEqual(page.input_value("#ws-round"), "tenth")
                 self.assertEqual(page.locator('#ws-totals select').count(), 0)
                 totals = page.evaluate("() => wsDoc().totals")
                 self.assertGreater(totals["subtotal"], 0)

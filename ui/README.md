@@ -339,7 +339,7 @@ The worksheet calculates mobilization as the chosen percentage of the other
 construction line amounts before contingency. Entering a mobilization unit price
 overrides the percentage and carries across P50 and P70. Temporary erosion-control
 lump sums and New item / Other use the engineer's assumed total from **Pricing inputs**.
-New worksheets default to **Up to a round number**. Users can change the rounding option and keep manually entered prices.
+New worksheets default to **One decimal** (the nearest $0.10; since 2026-12-01, the owner: no rounding up). Users can change the rounding option and keep manually entered prices.
 
 Lines where the model is weak are marked **needs your judgment**: fewer than
 3 references, a generic or unclassified match, lump sums, low confidence or

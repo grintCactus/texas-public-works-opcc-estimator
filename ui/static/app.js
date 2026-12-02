@@ -41,7 +41,7 @@ const S = {
   // the OPCC worksheet: the estimator's own prices -- OUTPUT ONLY, never part
   // of an estimate request
   ws: { lines: {}, contingency: DEFAULT_CONTINGENCY, contTouched: false, refs: null, refsReq: null, filter: false,
-        open: {}, name: '', round: 'up', prepared_by: '', project_no: '', basis: 'p70',
+        open: {}, name: '', round: 'tenth', prepared_by: '', project_no: '', basis: 'p70',
         refsLoading: false, refsError: '', refsPromise: null, refsPendingReq: null },
 };
 
@@ -2956,7 +2956,8 @@ function wsLine(l) {
   if (isNum(w.raw) && !['', 'you', 'quote', 'owner-set'].includes(w.src)) {
     w.your_unit = w.src === 'history' && S.ws.round === 'off'
       ? Math.round((Number(w.raw) + Number.EPSILON) * 100) / 100
-      : nicePrice(w.raw, w.src === 'cap' ? (S.ws.round === 'off' ? 'off' : 'down') : S.ws.round);
+      : nicePrice(w.raw, w.src === 'cap' ? (S.ws.round === 'off' ? 'off'
+          : S.ws.round === 'tenth' ? 'tenth-down' : 'down') : S.ws.round);
   }
   return w;
 }
@@ -2964,8 +2965,10 @@ function wsLine(l) {
 // "Nice" prices for the OPCC (user's team, 2026-11-21: reviewers read $50
 // at a glance and stumble on $48): no cents and no stray units digit, in a
 // step that grows with the price -- $0.50 under $10, $5 to $100, $10 to
-// $1,000, $100 to $10,000, $500 to $100,000, then $1,000. Mode 'up' (the
-// default), 'nearest', 'down' or 'off'.
+// $1,000, $100 to $10,000, $500 to $100,000, then $1,000. Mode 'nearest',
+// 'up', 'down' or 'off'. Since 2026-12-01 the default is 'tenth' (the owner:
+// no rounding up, keep one decimal): the nearest $0.10 (cents under $1);
+// 'tenth-down' keeps a capped price under its cap.
 function niceStep(v) {
   const a = Math.abs(v);
   return a < 1 ? 0.05 : a < 10 ? 0.5 : a < 100 ? 5 : a < 1000 ? 10 : a < 10000 ? 100
@@ -2974,13 +2977,26 @@ function niceStep(v) {
 
 function nicePrice(v, mode) {
   if (!isNum(v) || !mode || mode === 'off') return isNum(v) ? Number(v) : v;
+  // one decimal; under $1 the cents stay (one decimal would turn $0.04 into $0).
+  // 'tenth' rounds the cents the page shows ("from $2.15" gives 2.2, half up);
+  // 'tenth-down' floors the price itself, so a cap is never exceeded
+  if (mode === 'tenth' || mode === 'tenth-down') {
+    const f = Math.abs(Number(v)) < 1 ? 100 : 10;
+    if (mode === 'tenth-down') return Math.floor(Number(v) * f + 1e-9) / f;
+    const c = Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+    return f === 100 ? c : Math.round(c * 10 + 1e-9) / 10;
+  }
   const st = niceStep(Number(v)), k = Number(v) / st;
   const n = mode === 'nearest' ? Math.round(k) : mode === 'down' ? Math.floor(k + 1e-9) : Math.ceil(k - 1e-9);
   return Math.round(n * st * 100) / 100;
 }
 
 function priceText(v) {
-  return !isNum(v) ? '' : Number.isInteger(Number(v)) ? String(Number(v)) : Number(v).toFixed(2);
+  if (!isNum(v)) return '';
+  const n = Number(v);
+  if (Number.isInteger(n)) return String(n);
+  // one decimal shows as one decimal (20.4, not 20.40)
+  return Math.abs(n * 10 - Math.round(n * 10)) < 1e-9 ? n.toFixed(1) : n.toFixed(2);
 }
 
 // Lines the engineer prices, not the worksheet (user, 2026-11-21): a
@@ -3781,7 +3797,9 @@ function resultRow(l, judg, isOpen) {
   const cents = w.src === 'history' && S.ws.round === 'off' && isNum(w.raw) && isNum(w.your_unit)
     && Math.abs(w.your_unit - w.raw) > 1e-9;
   const rounded = cur && isNum(w.raw) && isNum(w.your_unit) && Math.abs(w.your_unit - w.raw) > 0.004;
-  const sub = cents ? 'Rounded to cents' : rounded ? 'Rounded ' + (S.ws.round === 'nearest' ? '' : S.ws.round === 'down' || w.src === 'cap' ? 'down ' : 'up ')
+  const sub = cents ? 'Rounded to cents' : rounded ? 'Rounded '
+      + (S.ws.round === 'tenth' ? (w.src === 'cap' ? 'down to one decimal ' : 'to one decimal ')
+        : S.ws.round === 'nearest' ? '' : S.ws.round === 'down' || w.src === 'cap' ? 'down ' : 'up ')
       + 'from ' + rate(w.raw)
     : ((!w.src || w.src === 'history') && w.src_label && !isNum(w.your_unit) ? w.src_label : '');
   tr.appendChild(el('td', {}, [el('div', { class: 'yourcell' }, [inp]),
