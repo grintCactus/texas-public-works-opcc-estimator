@@ -223,6 +223,30 @@ class TakeoffReading(unittest.TestCase):
         self.assertEqual([(l.item_no, l.unit, l.quantity) for l in p.lines],
                          [("", "LS", 1.0), ("", "CY", 4200.0)])
 
+    def test_a_headerless_grid_with_the_quantity_before_the_unit(self):
+        """The owner (2026-12-01) pasted a bid form's columns -- item,
+        description, quantity, unit -- and every quantity came out as the item
+        number (1, 2, 3 ...) with the item numbers lost: with nothing numeric
+        right of the unit column the most-numeric column won, and the item
+        numbers tie with the quantities."""
+        p = takeoff.from_text(
+            "1\tIRRIGATION REPAIR\t1\tLS\n"
+            "2\tMOBILIZATION\t1\tLS\n"
+            "3\tDRILLSHAFT (30 IN)\t1,104\tLF\n"
+            "4\tELEC CONDUCTOR (NO. 8) BARE\t18,445\tLF\n"
+            "8\tELECTRICAL SERVICE TY A (240/480)060(NS)AL(E)PS(U)\t8\tEA\n"
+            "13\tLUMINAIRE FIXTURE (INSTALL ONLY)\t203\tEA\n"
+            "23\tBARRICADES, SIGNS, TRAFFIC HANDLING\t9\tMO\n")
+        self.assertEqual([(l.item_no, l.unit, l.quantity) for l in p.lines],
+                         [("1", "LS", 1.0), ("2", "LS", 1.0), ("3", "LF", 1104.0),
+                          ("4", "LF", 18445.0), ("8", "EA", 8.0), ("13", "EA", 203.0),
+                          ("23", "MO", 9.0)])
+        self.assertEqual(p.lines[2].description, "DRILLSHAFT (30 IN)")
+        # without item numbers: description, quantity, unit
+        p = takeoff.from_text("Rock riprap\t1,745\tSY\nChannel excavation\t4,200\tCY\n")
+        self.assertEqual([(l.item_no, l.unit, l.quantity) for l in p.lines],
+                         [("", "SY", 1745.0), ("", "CY", 4200.0)])
+
 
 # ===========================================================================
 MESSY = os.path.join(HERE, "fixtures", "messy_paste_2026-11-20.txt")

@@ -612,13 +612,19 @@ def _infer_columns(body: Sequence[Sequence[str]]) -> Dict[str, int]:
                 item = j
                 break
     # The quantity is the numeric column closest to the right of the unit
-    # column; failing that, the most-numeric column that is not the item no.
+    # column; failing that, the one closest to its left ("item, description,
+    # quantity, unit", as bid forms print it: the owner, 2026-12-01, pasted
+    # Frisco's schedule and got the item numbers 1, 2, 3 ... as quantities);
+    # failing that, the most-numeric column. Never the item-number column.
     if max(num_score) > 0:
         cand = [j for j in range(width) if num_score[j] > 0]
         if "unit" in cols:
             right = [j for j in cand if j > cols["unit"]]
+            left = [j for j in cand if j < cols["unit"] and j != item]
+            rest = [j for j in cand if j != item] or cand
             cols["qty"] = (right[0] if right
-                           else max(cand, key=lambda j: num_score[j]))
+                           else left[-1] if left
+                           else max(rest, key=lambda j: num_score[j]))
         else:
             rest = [j for j in cand if j != item] or cand
             cols["qty"] = max(rest, key=lambda j: num_score[j])
